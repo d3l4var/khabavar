@@ -30,7 +30,7 @@ permissions:
   security-events: write
 
 env:
-  GO_VERSION: "1.25"
+  GO_VERSION: "1.26.11"
   PG_URL: "postgres://postgres:postgres@localhost:5432/khabavar_test?sslmode=disable"
 
 jobs:
@@ -347,6 +347,8 @@ jobs:
             sleep 0.4
           done
           curl -fsS http://127.0.0.1:8090/healthz || { cat /tmp/api.log; exit 1; }
+      - name: seed the CI catalog
+        run: psql "$PG_URL" -f seed/002_ci_fixtures.sql
       - name: duplicate order and duplicate callback
         run: python3 scripts/concurrency-check.py http://127.0.0.1:8090
       - name: api log on failure

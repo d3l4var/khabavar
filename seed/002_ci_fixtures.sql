@@ -1,0 +1,37 @@
+-- CI fixtures: the smallest catalog that lets the concurrency gate run.
+--
+-- Why this file exists: scripts/concurrency-check.py needs one published product with one variant
+-- to post an order against. The production seed (001) deliberately creates no catalog — it seeds
+-- roles, permissions, oauth clients, topics and categories only — so on a fresh CI database the
+-- gate stopped with "no catalog and no staff login; cannot run" and failed the run.
+--
+-- This is NOT production data. It is applied only by the CI jobs that need a catalog, and the
+-- ids are fixed so a failure is reproducible.
+--
+--   psql "$PG_URL" -f seed/002_ci_fixtures.sql
+
+-- chk_products_publish_gates refuses PUBLISHED without a spec source and a review date, which is
+-- the rule working as intended: a published product must say where its spec came from.
+INSERT INTO products (id, slug, title, description, status,
+                      sleep_relevance, spec_source, spec_last_reviewed_at, created_at, updated_at)
+VALUES (
+  '00000000-0000-4000-8000-0000000000c1',
+  'ci-fixture-product',
+  'کالای آزمون CI',
+  'این ردیف فقط برای گیت concurrency ساخته می‌شود.',
+  'PUBLISHED',
+  'fixture',
+  'CI fixture — not a real product',
+  now(), now(), now()
+)
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO product_variants (id, product_id, sku, status, created_at, updated_at)
+VALUES (
+  '00000000-0000-4000-8000-0000000000c2',
+  '00000000-0000-4000-8000-0000000000c1',
+  'CI-FIXTURE-1',
+  'ACTIVE',
+  now(), now()
+)
+ON CONFLICT (id) DO NOTHING;
