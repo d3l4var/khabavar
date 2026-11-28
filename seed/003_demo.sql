@@ -114,3 +114,10 @@ SET redirect_uris = redirect_uris || ARRAY[
       'http://127.0.0.1:5193/auth/callback'
     ]
 WHERE client_id = 'khabavar-magazine';
+
+-- approved_by is what makes a price visible to the storefront. There is no status column, and an
+-- unapproved record answers not_found on /variants/{id}/price — the first version of this file
+-- left it null, so every product rendered without a price and without an offer in its JSON-LD.
+UPDATE product_price_records
+SET approved_by = '00000000-0000-4000-8000-0000000000a1'
+WHERE approved_by IS NULL;

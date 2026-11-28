@@ -3516,3 +3516,38 @@ paths:
           content:
             text/plain:
               schema: { type: string }
+
+  /products/{slug}:
+    get:
+      operationId: getStorefrontProductPage
+      tags: [discoverability]
+      summary: صفحهٔ محصول — HTML سرور-رندر با schema.org
+      description: |
+        سند کامل HTML برای crawlerها و مدل‌های زبانی. فروشگاه SPA است و بدون این مسیر
+        هیچ محصولی قابل کشف نیست. محصول منتشرنشده ۴۰۴ می‌دهد.
+      security: []
+      parameters:
+        - { name: slug, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: سند HTML محصول
+          content:
+            text/html:
+              schema: { type: string }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /magazine/articles/{slug}:
+    get:
+      operationId: getStorefrontArticlePage
+      tags: [discoverability]
+      summary: صفحهٔ مقاله — HTML سرور-رندر با schema.org Article
+      security: []
+      parameters:
+        - { name: slug, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: سند HTML مقاله
+          content:
+            text/html:
+              schema: { type: string }
+        "404": { $ref: "#/components/responses/NotFound" }

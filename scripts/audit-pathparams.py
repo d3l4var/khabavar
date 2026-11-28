@@ -21,6 +21,9 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CMD_GLOB = os.path.join(ROOT, "cmd", "khabavar", "*.go")
 MODULE_GLOB = os.path.join(ROOT, "internal", "modules", "*", "*.go")
+# The composition root mounts handlers too, and a route whose handler lives there is still a route
+# whose path params must match. Scanning only internal/modules reported them as "source not found".
+CMD_GLOB = os.path.join(ROOT, "cmd", "khabavar", "*.go")
 
 # a.public("GET /api/v1/x/{id}", catalog.Handler(svc))
 MOUNT_RE = re.compile(
@@ -41,7 +44,7 @@ def read(path):
 def handler_functions():
     """Map exported function name -> body text, across every module package."""
     funcs = {}
-    for path in glob.glob(MODULE_GLOB):
+    for path in glob.glob(MODULE_GLOB) + glob.glob(CMD_GLOB):
         if path.endswith("_test.go"):
             continue
         src = read(path)

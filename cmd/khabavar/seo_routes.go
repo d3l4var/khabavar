@@ -8,6 +8,7 @@ import (
 
 	"github.com/khabavar/khabavar/internal/modules/catalog"
 	"github.com/khabavar/khabavar/internal/modules/seo"
+	"github.com/khabavar/khabavar/internal/platform/config"
 )
 
 // mountSEORoutes registers the three files that make the storefront discoverable. They live in the
@@ -22,7 +23,10 @@ func mountSEORoutes(api *apiMux, s services) {
 // publicBaseURL derives the absolute origin from the request. Behind nginx the Host header is the
 // public one, and X-Forwarded-Proto says whether the client used https; without it a sitemap
 // served over TLS would advertise http:// URLs and Search Console would reject them.
-func publicBaseURL(r *http.Request) string {
+func publicBaseURL(r *http.Request, cfg config.Config) string {
+	if cfg.PublicBaseURL != "" {
+		return strings.TrimRight(cfg.PublicBaseURL, "/")
+	}
 	scheme := "http"
 	if r.TLS != nil {
 		scheme = "https"
@@ -44,7 +48,7 @@ const sitemapLimit = 5000
 
 func sitemapHandler(s services) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		base := publicBaseURL(r)
+		base := publicBaseURL(r, s.cfg)
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
 
@@ -95,13 +99,13 @@ func robotsHandler(s services) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "public, max-age=3600")
-		_, _ = w.Write(seo.RenderRobots(publicBaseURL(r)))
+		_, _ = w.Write(seo.RenderRobots(publicBaseURL(r, s.cfg)))
 	}
 }
 
 func llmsHandler(s services) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		base := publicBaseURL(r)
+		base := publicBaseURL(r, s.cfg)
 		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 		defer cancel()
 

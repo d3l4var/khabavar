@@ -434,4 +434,5 @@ func mountRoutes(api *apiMux, s services) {
 	// The storefront is a single-page app; these three files are how a crawler learns the
 	// products and articles exist without executing JavaScript.
 	mountSEORoutes(api, s)
+	mountStorefrontPages(api, s)
 }

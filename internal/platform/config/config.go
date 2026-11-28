@@ -23,7 +23,11 @@ type Config struct {
 	OIDCIssuer         string // id_token.iss (e.g. https://id.khabavar.ir)
 	// CORSExtraOrigins adds origins to the production CORS policy (comma-separated).
 	// Local dev servers need it; production leaves it empty.
-	CORSExtraOrigins     string
+	CORSExtraOrigins string
+	// PublicBaseURL is the origin users and crawlers reach the site on, e.g. https://khabavar.ir.
+	// Absolute URLs in sitemap.xml and in the rendered product pages come from here when it is set;
+	// otherwise they are derived from the request, which is wrong behind a proxy that rewrites Host.
+	PublicBaseURL        string
 	WorkerInterval       int // outbox poll interval, seconds (default 5)
 	WorkerBatchSize      int // outbox claim batch size (default 100)
 	PaymentAdapter       string
@@ -91,6 +95,7 @@ func Load() (Config, error) {
 		AuthCodeTTLSeconds:   getenvInt("KH_AUTH_CODE_TTL_SECONDS", 600),
 		OIDCIssuer:           getenv("KH_OIDC_ISSUER", "https://id.khabavar.ir"),
 		CORSExtraOrigins:     getenv("KH_CORS_EXTRA_ORIGINS", ""),
+		PublicBaseURL:        getenv("KH_PUBLIC_BASE_URL", ""),
 		WorkerInterval:       getenvInt("KH_WORKER_INTERVAL_SECONDS", 5),
 		WorkerBatchSize:      getenvInt("KH_WORKER_BATCH_SIZE", 100),
 		PaymentAdapter:       getenv("KH_PAYMENT_ADAPTER", "mock"),
