@@ -379,7 +379,8 @@ jobs:
         run: |
           cd web && npm audit --audit-level=high --omit=dev || true
 
-  # ── gate 7: a11y ────────────────────────────────────────────────────────────  build:
+  # ── build ───────────────────────────────────────────────────────────────────
+  build:
     name: build
     needs: [unit, integration, security, a11y]
     runs-on: ubuntu-latest
