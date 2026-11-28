@@ -66,7 +66,10 @@ VALUES (
 )
 ON CONFLICT (id) DO NOTHING;
 
+-- There is no role called "admin": the seed defines SUPER_ADMIN, STORE_MANAGER, FINANCE and the
+-- rest. The first version of this file matched nothing, so the fixture user logged in with no
+-- permissions and every write answered 403. SUPER_ADMIN is what a CI fixture needs.
 INSERT INTO admin_user_roles (admin_user_id, role_id)
 SELECT '00000000-0000-4000-8000-0000000000c4', id
-FROM roles WHERE code = 'admin'
+FROM roles WHERE code = 'SUPER_ADMIN'
 ON CONFLICT DO NOTHING;

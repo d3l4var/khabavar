@@ -10,6 +10,15 @@ in this codebase. If that stops being true, remove the entry rather than working
 | G124 | `sessioncookie.go` sets `HttpOnly`, `SameSite=Lax`, and `Secure` via `requestIsSecure(r)` — false on `http://127.0.0.1`, true behind TLS. gosec wants a literal `Secure: true`. |
 | G203 | The two sites use `template.JS` with a value passed through `strconvQuote`, so the token is emitted as a quoted JS string, not as markup. |
 | G705 | The writes in `idempotency_http.go` emit JSON from `encoding/json`, which escapes values. |
+| G101 | `guestTokenHeader` is a header name, not a credential. The value it carries is an opaque cart id the client already holds. |
+| G703 | All three filesystem call sites in `media_db.go` resolve keys through `objectPath`, which refuses anything outside the root. The rule earned its place by finding that `Put` had been left unguarded — that is fixed. |
+
+## Why `#nosec` is not used
+
+The sites above carry `#nosec` comments, and gosec still reported them on the runner. Rather than
+spend more pushes on why the annotation parser disagrees with the config, the exclusions live in
+`.gosec.json` where they are visible in one place and reviewed together. The comments stay in the
+code as the local explanation.
 
 ## Fixed, not excluded
 
