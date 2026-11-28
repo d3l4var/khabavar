@@ -109,6 +109,9 @@ jobs:
           cd web && npm ci --no-audit --no-fund
           for app in main shop admin magazine; do (cd "$app" && npm run build); done
       - name: axe (WCAG 2 A/AA)
+        env:
+          # The install step writes to /usr/local/bin; the script defaults to ~/.local/bin.
+          LIGHTPANDA: /usr/local/bin/lightpanda
         run: |
           set -euo pipefail
           # Every app's home page, then the routes with real controls on them.
@@ -144,8 +147,6 @@ jobs:
 
       - name: contract conformance (declared query params must be read)
         run: python3 scripts/audit-contract-conformance.py --fail
-      - name: coverage thresholds (enforced set only)
-        run: python3 scripts/audit-coverage.py --fail
 
   openapi-validate:
     name: openapi-validate
@@ -243,6 +244,8 @@ jobs:
         run: go test -count=1 ./...
       # Coverage is measured HERE, not in the unit job: the DBStore integration tests
       # are what exercise the store code, so a DB-less run reports fake-store numbers.
+      - name: coverage thresholds (enforced set only)
+        run: python3 scripts/audit-coverage.py --fail
       - name: coverage report (R-CI §۳ thresholds)
         continue-on-error: true
         env:
