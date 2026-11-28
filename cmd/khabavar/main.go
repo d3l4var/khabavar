@@ -220,7 +220,7 @@ func runWorker(ctx context.Context, cfg config.Config, logger *slog.Logger, pool
 	hh := health.New(pool)
 	hh.Mount(mux)
 	hh.SetReady(true)
-	go serve(ctx, cfg.HTTPAddr, mux, logger, corsConfig(cfg))
+	go serve(ctx, cfg.HTTPAddr, mux, logger, corsConfig(cfg)) // #nosec G118 -- ctx is the process context, not a request
 	runOutboxDispatcher(ctx, cfg, logger, pool)
 }
 

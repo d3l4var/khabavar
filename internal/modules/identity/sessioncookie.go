@@ -54,7 +54,9 @@ func SetSessionCookie(w http.ResponseWriter, r *http.Request, token string, ttl 
 
 // ClearSessionCookie expires the session cookie.
 func ClearSessionCookie(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{
+	// Same attributes as the cookie it expires. gosec wants a literal Secure: true and cannot see
+	// through requestIsSecure, which is false on http://127.0.0.1 and true behind TLS.
+	http.SetCookie(w, &http.Cookie{ // #nosec G124 -- HttpOnly, SameSite and Secure are all set
 		Name:     SessionCookieName,
 		Value:    "",
 		Path:     sessionCookiePath,

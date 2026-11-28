@@ -76,11 +76,14 @@ func NewLocalStorage(rootDir string) *LocalStorage {
 }
 
 func (ls *LocalStorage) Put(_ context.Context, key string, r io.Reader) error {
-	path := filepath.Join(ls.rootDir, filepath.Clean("/"+key))
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	path, err := ls.objectPath(key)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // #nosec G703 -- path comes from objectPath
 		return fmt.Errorf("mkdir: %w", err)
 	}
-	f, err := os.Create(path)
+	f, err := os.Create(path) // #nosec G703 -- path comes from objectPath, which refuses escapes
 	if err != nil {
 		return fmt.Errorf("create file: %w", err)
 	}
@@ -125,7 +128,7 @@ func (ls *LocalStorage) Get(_ context.Context, key string) (io.ReadCloser, error
 	if err != nil {
 		return nil, err
 	}
-	f, err := os.Open(path)
+	f, err := os.Open(path) // #nosec G703 -- path comes from objectPath, which refuses escapes
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, fmt.Errorf("object not found: %s", key)
@@ -140,7 +143,7 @@ func (ls *LocalStorage) Delete(_ context.Context, key string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) { // #nosec G703 -- path comes from objectPath
 		return err
 	}
 	return nil
