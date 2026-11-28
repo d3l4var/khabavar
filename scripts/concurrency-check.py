@@ -25,6 +25,8 @@ def discover_catalog():
     """Find a published product and one of its variants, or create them through the admin API."""
     global PRODUCT, VARIANT
     st, body = get("/api/v1/catalog/products")
+    if st != 200:
+        print(f"   catalog read answered {st}: {str(body)[:200]}")
     for item in (body.get("data") or []):
         p = item.get("product") or {}
         if p.get("id"):
@@ -44,7 +46,8 @@ def discover_catalog():
                    {"email": "smoke-ops@khabavar.ir", "password": "SmokeTest!2026"})
     token = tok.get("access_token", "")
     if not token:
-        print("   no catalog and no staff login; cannot run")
+        print(f"   no catalog and no staff login; cannot run "
+              f"(catalog status {st}, {len(body.get('data') or [])} rows)")
         return False
     auth = {"Authorization": "Bearer " + token}
     slug = f"concurrency-{int(time.time() * 1000)}"

@@ -375,7 +375,7 @@ jobs:
       - name: gosec
         run: |
           go install github.com/securego/gosec/v2/cmd/gosec@latest
-          gosec -quiet -exclude-generated -conf .gosec.json ./...
+          gosec -quiet -nosec -exclude-generated -conf .gosec.json ./...
       - name: no secrets in the tree (DEP §۵)
         run: |
           set -euo pipefail
