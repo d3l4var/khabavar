@@ -371,25 +371,10 @@ jobs:
       - name: govulncheck
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@latest
-          # The default output is swallowed by the runner's log handling, so the vulnerability ids
-          # never appear. Write the machine-readable report and print the ids explicitly.
+          # govulncheck's human output is swallowed by the runner's log handling; the JSON report
+          # is stable and scripts/vuln-summary.py prints the ids.
           govulncheck -format json ./... > /tmp/vuln.json || true
-          python3 - <<'EOF'
-          import json
-          ids = set()
-          for line in open("/tmp/vuln.json"):
-              try:
-                  f = json.loads(line)
-              except Exception:
-                  continue
-              v = f.get("finding", {}).get("osv")
-              if v:
-                  ids.add(v)
-          if ids:
-              print("VULNERABILITIES:", ", ".join(sorted(ids)))
-              raise SystemExit(1)
-          print("govulncheck: no vulnerabilities")
-          EOF
+          python3 scripts/vuln-summary.py /tmp/vuln.json
       - name: gosec
         run: |
           go install github.com/securego/gosec/v2/cmd/gosec@latest
