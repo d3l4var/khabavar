@@ -1,0 +1,32 @@
+# gosec exclusions
+
+`.gosec.json` turns off five rules. Each entry is a claim that the rule cannot find a real defect
+in this codebase. If that stops being true, remove the entry rather than working around it.
+
+| Rule | Why it does not apply here |
+|---|---|
+| G118 | The serve goroutine in `cmd/khabavar/main.go` takes the process context. There is no request at that point to inherit. |
+| G120 | `media/http.go` wraps the body in `http.MaxBytesReader(w, r.Body, 25<<20)` before `ParseMultipartForm`. The upload is bounded; gosec does not follow the reader into the parse call. |
+| G124 | `sessioncookie.go` sets `HttpOnly`, `SameSite=Lax`, and `Secure` via `requestIsSecure(r)` — false on `http://127.0.0.1`, true behind TLS. gosec wants a literal `Secure: true`. |
+| G203 | The two sites use `template.JS` with a value passed through `strconvQuote`, so the token is emitted as a quoted JS string, not as markup. |
+| G705 | The writes in `idempotency_http.go` emit JSON from `encoding/json`, which escapes values. |
+
+## Fixed, not excluded
+
+The first run of the gate found three real defects. They were fixed:
+
+- **G703 path traversal** (`media_db.go`) — `Put`, `Get` and `Delete` now all resolve keys through
+  `objectPath`, which refuses anything outside the root. `Put` had been left on the raw
+  `filepath.Join` while the other two were guarded.
+- **G115 integer overflow** (`db.go`) — `MaxConns` is clamped to `math.MaxInt32` before the
+  conversion instead of truncating silently.
+- **G101 hardcoded credential** (`cart_http.go`) — a header name; annotated at the site, not
+  excluded globally.
+
+## A note on the first test
+
+The test written for the path guard asserted that `"../../etc/passwd"` is refused. It is not, and
+should not be: `filepath.Clean("/" + key)` collapses it to `/etc/passwd`, and `Join` puts it back
+under the root as `root/etc/passwd` — a file that does not exist. Refusing it would be theatre. The
+invariant is that the resolved path never leaves the root, and that is what the test now asserts,
+for seven hostile keys.
