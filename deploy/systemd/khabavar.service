@@ -11,12 +11,9 @@ User=ubuntu
 Group=ubuntu
 WorkingDirectory=/home/ubuntu/khabavar
 Environment=PATH=/usr/local/go/bin:/usr/local/node-v22.14.0-linux-x64/bin:/usr/local/bin:/usr/bin:/bin
-Environment=KH_PUBLIC_HOST=10.39.99.168
-Environment=KH_DB_URL=postgres://khabavar:khabavar_dev@127.0.0.1:5432/khabavar?sslmode=disable
-Environment=KH_TOKEN_SIGNING_KEY=khabavar-container-signing-key-0123456789
-Environment=KH_PAYMENT_ADAPTER=mock
-Environment=KH_SMS_ADAPTER=mock
-Environment=KH_STORAGE_ADAPTER=local
+# Every value that is not a path comes from the environment file (DEP §۵). Committing a DSN or a
+# signing key into a unit file teaches the wrong pattern even when the value is a dev placeholder.
+EnvironmentFile=/etc/khabavar/khabavar.env
 ExecStart=/usr/bin/bash /home/ubuntu/khabavar/scripts/dev-serve.sh
 ExecStop=/usr/bin/bash /home/ubuntu/khabavar/scripts/dev-serve.sh stop
 RemainAfterExit=yes

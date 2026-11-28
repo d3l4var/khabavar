@@ -3472,3 +3472,47 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+
+  /sitemap.xml:
+    get:
+      operationId: getSitemap
+      tags: [discoverability]
+      summary: نقشهٔ سایت — محصولات و مقالات منتشرشده
+      description: |
+        برای crawlerها و موتورهای جستجو. فروشگاه یک SPA است و بدون این فایل هیچ محصولی
+        کشف نمی‌شود. فقط ردیف‌های PUBLISHED در آن می‌آیند.
+      security: []
+      responses:
+        "200":
+          description: سند XML نقشهٔ سایت
+          content:
+            application/xml:
+              schema: { type: string }
+
+  /robots.txt:
+    get:
+      operationId: getRobots
+      tags: [discoverability]
+      summary: قواعد خزش — پنل و API ادمین بسته است
+      security: []
+      responses:
+        "200":
+          description: متن robots.txt
+          content:
+            text/plain:
+              schema: { type: string }
+
+  /llms.txt:
+    get:
+      operationId: getLlmsTxt
+      tags: [discoverability]
+      summary: خلاصهٔ فروشگاه برای مدل‌های زبانی
+      description: |
+        قالب llms.txt — فهرست محصولات و فیدهای JSON، بدون نیاز به اجرای JavaScript.
+      security: []
+      responses:
+        "200":
+          description: متن llms.txt
+          content:
+            text/plain:
+              schema: { type: string }

@@ -429,4 +429,9 @@ func mountRoutes(api *apiMux, s services) {
 	// ── ecosystem (P7) ──
 	api.public("GET /api/v1/search", ecosystem.SearchHandler(s.ecosystem))
 	api.public("GET /api/v1/navigation", ecosystem.NavigationHandler())
+
+	// ── discoverability (P8) ──
+	// The storefront is a single-page app; these three files are how a crawler learns the
+	// products and articles exist without executing JavaScript.
+	mountSEORoutes(api, s)
 }
