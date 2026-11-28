@@ -35,3 +35,16 @@ VALUES (
   now(), now()
 )
 ON CONFLICT (id) DO NOTHING;
+
+-- The storefront only lists a variant that has a price, so the fixture needs one. Without it
+-- GET /api/v1/catalog/products returns an empty list and the concurrency gate reports "no catalog".
+INSERT INTO product_price_records (id, variant_id, selling_price, currency, valid_from, created_at)
+VALUES (
+  '00000000-0000-4000-8000-0000000000c3',
+  '00000000-0000-4000-8000-0000000000c2',
+  250000,
+  'IRR',
+  now() - interval '1 day',
+  now()
+)
+ON CONFLICT (id) DO NOTHING;
