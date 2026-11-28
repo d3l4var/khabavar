@@ -157,7 +157,9 @@ jobs:
         with:
           node-version: "22"
       - name: Spectral (OAS 3.1 + project ruleset)
-        run: npx --yes @stoplight/spectral-cli@6 lint api/openapi.yaml --ruleset api/.spectral.yaml --fail-severity=error
+        run: |
+          npx --yes @stoplight/spectral-cli@6 lint api/openapi.yaml --ruleset api/.spectral.yaml --fail-severity=error
+          npx --yes @stoplight/spectral-cli@6 lint api/storefront.yaml --ruleset api/.spectral.yaml --fail-severity=error
 
   # ── gate 3: db-migrate ──────────────────────────────────────────────────────
   db-migrate:

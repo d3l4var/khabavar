@@ -1,0 +1,99 @@
+# Storefront contract — the site routes, not the API.
+#
+# These are served at the origin root (https://khabavar.ir/products/...) while api/openapi.yaml
+# describes the surface under /api/v1. They are kept separate for a concrete reason: OpenAPI
+# forbids two paths that differ only in a parameter name, and /products/{slug} (this file) and
+# /products/{id} (the JSON API) are exactly that pair. Two documents, two path spaces, no
+# ambiguity for a generator.
+openapi: 3.0.3
+info:
+  title: KHABAVAR — Storefront
+  version: "1.0"
+  description: |
+    مسیرهای سطح سایت: نقشهٔ سایت، قواعد خزش، خلاصهٔ ماشین‌خوان و صفحات سرور-رندر.
+    این‌ها API نیستند؛ HTML یا متن ساده برمی‌گردانند.
+
+servers:
+  - url: /
+
+paths:
+  /sitemap.xml:
+    get:
+      operationId: getSitemap
+      tags: [discoverability]
+      summary: نقشهٔ سایت — محصولات و مقالات منتشرشده
+      description: |
+        برای crawlerها و موتورهای جستجو. فروشگاه یک SPA است و بدون این فایل هیچ محصولی کشف
+        نمی‌شود. فقط ردیف‌های PUBLISHED در آن می‌آیند.
+      security: []
+      responses:
+        "200":
+          description: سند XML نقشهٔ سایت
+          content:
+            application/xml:
+              schema: { type: string }
+
+  /robots.txt:
+    get:
+      operationId: getRobots
+      tags: [discoverability]
+      summary: قواعد خزش — پنل و API ادمین بسته است
+      security: []
+      responses:
+        "200":
+          description: متن robots.txt
+          content:
+            text/plain:
+              schema: { type: string }
+
+  /llms.txt:
+    get:
+      operationId: getLlmsTxt
+      tags: [discoverability]
+      summary: خلاصهٔ فروشگاه برای مدل‌های زبانی
+      description: |
+        قالب llms.txt — فهرست محصولات و فیدهای JSON، بدون نیاز به اجرای JavaScript.
+      security: []
+      responses:
+        "200":
+          description: متن llms.txt
+          content:
+            text/plain:
+              schema: { type: string }
+
+  /products/{slug}:
+    get:
+      operationId: getStorefrontProductPage
+      tags: [discoverability]
+      summary: صفحهٔ محصول — HTML سرور-رندر با schema.org Product
+      description: |
+        سند کامل HTML برای crawlerها و مدل‌های زبانی. محصول منتشرنشده ۴۰۴ می‌دهد.
+      security: []
+      parameters:
+        - { name: slug, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: سند HTML محصول
+          content:
+            text/html:
+              schema: { type: string }
+        "404": { description: محصول منتشرنشده یا ناموجود }
+
+  /magazine/articles/{slug}:
+    get:
+      operationId: getStorefrontArticlePage
+      tags: [discoverability]
+      summary: صفحهٔ مقاله — HTML سرور-رندر با schema.org Article
+      security: []
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: سند HTML مقاله
+          content:
+            text/html:
+              schema: { type: string }
+        "404": { description: مقالهٔ منتشرنشده یا ناموجود }
