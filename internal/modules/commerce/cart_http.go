@@ -11,7 +11,9 @@ import (
 )
 
 // guestTokenHeader identifies a guest cart (contract: X-Guest-Cart-Token).
-const guestTokenHeader = "X-Guest-Cart-Token"
+// gosec reads the word "Token" as a credential (G101). It is a header name, and the value it
+// carries is never a secret — it is an opaque cart id the client already has.
+const guestTokenHeader = "X-Guest-Cart-Token" // #nosec G101 -- header name, not a credential
 
 // CartHandler serves GET /api/v1/cart.
 func CartHandler(svc *Service) http.HandlerFunc {

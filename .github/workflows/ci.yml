@@ -245,6 +245,8 @@ jobs:
       # Coverage is measured HERE, not in the unit job: the DBStore integration tests
       # are what exercise the store code, so a DB-less run reports fake-store numbers.
       - name: coverage thresholds (enforced set only)
+        env:
+          KH_TEST_PG_DSN: ${{ env.PG_URL }}
         run: python3 scripts/audit-coverage.py --fail
       - name: coverage report (R-CI §۳ thresholds)
         continue-on-error: true

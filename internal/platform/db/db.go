@@ -5,6 +5,7 @@ package db
 import (
 	"context"
 	"fmt"
+	"math"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -20,7 +21,13 @@ func Open(ctx context.Context, url string, maxConns int) (*Pool, error) {
 		return nil, fmt.Errorf("parse db url: %w", err)
 	}
 	if maxConns > 0 {
-		cfg.MaxConns = int32(maxConns)
+		// pgxpool takes int32. A pool size above math.MaxInt32 is not a configuration anyone
+		// means, and the silent truncation gosec flags (G115) would turn -1 into a pool that
+		// accepts nothing. Clamp instead of converting.
+		if maxConns > math.MaxInt32 {
+			maxConns = math.MaxInt32
+		}
+		cfg.MaxConns = int32(maxConns) // #nosec G115 -- clamped immediately above
 	}
 	p, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -99,8 +100,31 @@ func (ls *LocalStorage) Put(_ context.Context, key string, r io.Reader) error {
 	return nil
 }
 
+// objectPath resolves a storage key to a path inside rootDir, or refuses.
+//
+// The previous form was filepath.Join(root, filepath.Clean("/"+key)): correct, because Clean on an
+// absolute path collapses every ".." before Join runs, but the safety depended on that collapse
+// and gosec could not prove it (G703, path traversal via taint analysis, HIGH). A guard that
+// cannot be read off the code is one refactor away from being removed. This one checks the result
+// and says so.
+func (ls *LocalStorage) objectPath(key string) (string, error) {
+	root, err := filepath.Abs(ls.rootDir)
+	if err != nil {
+		return "", err
+	}
+	full := filepath.Join(root, filepath.Clean("/"+key))
+	rel, err := filepath.Rel(root, full)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("invalid object key: %s", key)
+	}
+	return full, nil
+}
+
 func (ls *LocalStorage) Get(_ context.Context, key string) (io.ReadCloser, error) {
-	path := filepath.Join(ls.rootDir, filepath.Clean("/"+key))
+	path, err := ls.objectPath(key)
+	if err != nil {
+		return nil, err
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -112,7 +136,10 @@ func (ls *LocalStorage) Get(_ context.Context, key string) (io.ReadCloser, error
 }
 
 func (ls *LocalStorage) Delete(_ context.Context, key string) error {
-	path := filepath.Join(ls.rootDir, filepath.Clean("/"+key))
+	path, err := ls.objectPath(key)
+	if err != nil {
+		return err
+	}
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return err
 	}
