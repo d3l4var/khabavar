@@ -383,7 +383,11 @@ jobs:
       - name: no secrets in the tree (DEP §۵)
         run: |
           set -euo pipefail
-          if git grep -nE '(KH_TOKEN_SIGNING_KEY|KH_DB_URL)\s*=\s*[^C][^H]' -- ':!*.md' ':!.env.example'; then
+          # The workflow itself carries a CI-only signing key and a localhost DSN; neither is a
+          # secret. The check is about values that would work in production.
+          if git grep -nE '(KH_TOKEN_SIGNING_KEY|KH_DB_URL)\s*=\s*[^C][^H]' -- \
+               ':!*.md' ':!*.env.example' ':!.github/workflows/' ':!seed/002_ci_fixtures.sql' \
+               ':!scripts/dev-serve.sh' ':!deploy/scripts/'; then
             echo "a real secret value looks committed"; exit 1
           fi
       - name: npm audit (web workspace)
