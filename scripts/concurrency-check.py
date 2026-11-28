@@ -8,6 +8,7 @@
 Usage: python3 scripts/concurrency-check.py [base_url]
 """
 import json
+import os
 import urllib.error
 import sys
 import time
@@ -42,8 +43,12 @@ def discover_catalog():
         return True
 
     # Nothing seeded: create a product and a variant as staff.
-    st, tok = post("/api/v1/auth/admin/login",
-                   {"email": "smoke-ops@khabavar.ir", "password": "SmokeTest!2026"})
+    # Credentials come from the environment. The defaults are the CI fixture account created by
+    # seed/002_ci_fixtures.sql — the previous hardcoded smoke account exists only on one machine.
+    st, tok = post("/api/v1/auth/admin/login", {
+        "email": os.environ.get("KH_SMOKE_EMAIL", "ci-fixture@khabavar.ir"),
+        "password": os.environ.get("KH_SMOKE_PASSWORD", "CiFixture!2026"),
+    })
     token = tok.get("access_token", "")
     if not token:
         print(f"   no catalog and no staff login; cannot run "

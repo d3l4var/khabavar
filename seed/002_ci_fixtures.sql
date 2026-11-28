@@ -48,3 +48,25 @@ VALUES (
   now()
 )
 ON CONFLICT (id) DO NOTHING;
+
+-- A staff login, so the concurrency gate can create a product through the admin API when the
+-- catalog is empty. GET /api/v1/catalog/products answered 401 in CI, so the gate needs a token
+-- rather than an anonymous read.
+--
+-- Password: CiFixture!2026  (bcrypt cost 12, the same cost the identity module uses)
+-- This account exists only in the CI fixture. It is not created by seed/001.
+INSERT INTO admin_users (id, email, full_name, password_hash, status, created_at, updated_at)
+VALUES (
+  '00000000-0000-4000-8000-0000000000c4',
+  'ci-fixture@khabavar.ir',
+  'CI Fixture Staff',
+  '$2a$12$LkADW4lFRcxdnzQ0YGRRJ.uZ1yL6F7j8wSuGYn8QaA5/dY3Xp9wFu',
+  'ACTIVE',
+  now(), now()
+)
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO admin_user_roles (admin_user_id, role_id)
+SELECT '00000000-0000-4000-8000-0000000000c4', id
+FROM roles WHERE code = 'admin'
+ON CONFLICT DO NOTHING;
