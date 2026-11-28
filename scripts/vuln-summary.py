@@ -22,8 +22,10 @@ try:
                 frame = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            # govulncheck's JSON stream mixes finding objects with progress and config frames, and
-            # some frames carry a string under "finding". Only dicts are findings.
+            # The stream mixes finding objects with progress and config frames; some lines decode
+            # to a bare string and some carry a string under "finding". Only dicts are findings.
+            if not isinstance(frame, dict):
+                continue
             finding = frame.get("finding")
             if isinstance(finding, dict) and finding.get("osv"):
                 ids.add(finding["osv"])
