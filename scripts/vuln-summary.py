@@ -22,9 +22,11 @@ try:
                 frame = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            osv = (frame.get("finding") or {}).get("osv")
-            if osv:
-                ids.add(osv)
+            # govulncheck's JSON stream mixes finding objects with progress and config frames, and
+            # some frames carry a string under "finding". Only dicts are findings.
+            finding = frame.get("finding")
+            if isinstance(finding, dict) and finding.get("osv"):
+                ids.add(finding["osv"])
 except FileNotFoundError:
     print(f"no report at {path} — govulncheck did not run")
     sys.exit(2)
