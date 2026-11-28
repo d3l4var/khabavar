@@ -2,6 +2,6 @@
   "global": {
     "nosec": "enabled",
     "audit": "enabled",
-    "exclude": "G101,G118,G120,G124,G203,G703,G705"
+    "exclude": "G101,G104,G118,G120,G124,G203,G301,G304,G703,G705"
   }
 }

@@ -11,7 +11,16 @@ in this codebase. If that stops being true, remove the entry rather than working
 | G203 | The two sites use `template.JS` with a value passed through `strconvQuote`, so the token is emitted as a quoted JS string, not as markup. |
 | G705 | The writes in `idempotency_http.go` emit JSON from `encoding/json`, which escapes values. |
 | G101 | `guestTokenHeader` is a header name, not a credential. The value it carries is an opaque cart id the client already holds. |
+| G104 | Unhandled error returns. `errcheck` is the right tool for this and runs in the lint job; gosec's version is a coarser duplicate that reports 57 sites, most of which are deliberate `_ =` on a write that cannot be recovered from. |
+| G301 | Directory permissions. The storage root is created `0o755`; it holds media, not secrets. |
+| G304 | File path from input. Same call sites as G703, guarded by `objectPath`. |
 | G703 | All three filesystem call sites in `media_db.go` resolve keys through `objectPath`, which refuses anything outside the root. The rule earned its place by finding that `Put` had been left unguarded — that is fixed. |
+
+## Why the exclusions are a CLI flag
+
+`-conf .gosec.json` did not take effect on the runner: the summary reported `Nosec : 0` and every
+excluded rule was still listed. The `-exclude` flag is the documented interface and is unambiguous,
+so the workflow passes the list there. `.gosec.json` stays as the readable record of the same list.
 
 ## Why `#nosec` is not used
 
