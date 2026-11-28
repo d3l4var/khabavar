@@ -12,6 +12,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 PIDDIR=.dev-serve
+# The host the browser will use. Defaults to loopback, which is right when everything runs on one
+# machine; set it to the container's address when serving from one.
+PUBLIC_HOST="${KH_PUBLIC_HOST:-127.0.0.1}"
 API_PORT=8099
 MAIN_PORT=5180
 SHOP_PORT=5191
@@ -46,12 +49,12 @@ if [ -z "${KH_TOKEN_SIGNING_KEY:-}" ]; then
 fi
 
 mkdir -p "$PIDDIR"
-ORIGINS="http://127.0.0.1:$MAIN_PORT,http://127.0.0.1:$SHOP_PORT,http://127.0.0.1:$ADMIN_PORT,http://127.0.0.1:$MAG_PORT"
+ORIGINS="http://$PUBLIC_HOST:$MAIN_PORT,http://$PUBLIC_HOST:$SHOP_PORT,http://$PUBLIC_HOST:$ADMIN_PORT,http://$PUBLIC_HOST:$MAG_PORT"
 
-echo "building the apps against http://127.0.0.1:$API_PORT/api/v1 ..."
+echo "building the apps against http://$PUBLIC_HOST:$API_PORT/api/v1 ..."
 for app in main shop admin magazine; do
   # npm workspaces live under web/, so the build runs there.
-  ( cd web && VITE_API_BASE="http://127.0.0.1:$API_PORT/api/v1" npm run build --workspace "$app" >/dev/null )
+  ( cd web && VITE_API_BASE="http://$PUBLIC_HOST:$API_PORT/api/v1" npm run build --workspace "$app" >/dev/null )
   echo "  $app built"
 done
 
@@ -60,7 +63,7 @@ go build -o /tmp/khabavar ./cmd/khabavar
 
 echo "starting the API on :$API_PORT ..."
 KH_ROLE=api KH_HTTP_ADDR=":$API_PORT" \
-  KH_OIDC_ISSUER="http://localhost:$API_PORT" \
+  KH_OIDC_ISSUER="http://$PUBLIC_HOST:$API_PORT" \
   KH_CORS_EXTRA_ORIGINS="$ORIGINS" \
   /tmp/khabavar >"$PIDDIR/api.log" 2>&1 &
 echo $! >"$PIDDIR/api.pid"
@@ -78,11 +81,11 @@ for _ in $(seq 1 25); do
 done
 
 echo
-echo "  API        http://127.0.0.1:$API_PORT/healthz"
-echo "  main       http://127.0.0.1:$MAIN_PORT/"
-echo "  shop       http://127.0.0.1:$SHOP_PORT/"
-echo "  admin      http://127.0.0.1:$ADMIN_PORT/"
-echo "  magazine   http://127.0.0.1:$MAG_PORT/"
+echo "  API        http://$PUBLIC_HOST:$API_PORT/healthz"
+echo "  main       http://$PUBLIC_HOST:$MAIN_PORT/"
+echo "  shop       http://$PUBLIC_HOST:$SHOP_PORT/"
+echo "  admin      http://$PUBLIC_HOST:$ADMIN_PORT/"
+echo "  magazine   http://$PUBLIC_HOST:$MAG_PORT/"
 echo
 echo "  panel routes: #/orders  #/products  #/stock  #/returns  #/audit  #/roles"
 echo "  shop routes : #/cart    #/checkout"

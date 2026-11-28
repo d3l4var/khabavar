@@ -44,8 +44,11 @@ def main():
         return 2
     handler = lambda *a, **kw: SPAHandler(*a, directory=root, **kw)  # noqa: E731
     socketserver.TCPServer.allow_reuse_address = True
-    with socketserver.TCPServer(("127.0.0.1", port), handler) as httpd:
-        print(f"serving {root} on http://127.0.0.1:{port} (SPA fallback on)")
+    # Bind all interfaces: the default loopback is right on one machine and unreachable from
+    # anywhere else, which is exactly the case when these are served from a container.
+    bind = os.environ.get("KH_SPA_BIND", "0.0.0.0")
+    with socketserver.TCPServer((bind, port), handler) as httpd:
+        print(f"serving {root} on http://{bind}:{port} (SPA fallback on)")
         httpd.serve_forever()
 
 
