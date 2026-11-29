@@ -1,0 +1,4 @@
+# The panel is not a public page. Without this file the SPA served index.html at /robots.txt,
+# which every crawler parses as an invalid robots file.
+User-agent: *
+Disallow: /
