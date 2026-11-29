@@ -58,6 +58,10 @@ gate "lighthouse" bash scripts/lighthouse.sh --fail
 # Drives the running panel: the login flow is behaviour, not markup, and only a browser
 # can tell the difference between "logged in" and "showed an error and kept the token".
 gate "login flow" node scripts/login-flow.mjs
+# The panel decides which workflow buttons to offer from a hand-written map. A map that
+# drifts does not error — it offers the wrong buttons, or none, and an article becomes
+# unreachable. Compare it against the backend state machine.
+gate "article statuses" python3 scripts/audit-article-statuses.py
 gate "nginx routing" python3 scripts/audit-nginx.py --fail
 gate "contract conformance" python3 scripts/audit-contract-conformance.py --fail
 gate "coverage thresholds" python3 scripts/audit-coverage.py --fail

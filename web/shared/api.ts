@@ -485,6 +485,85 @@ export type AuditRow = {
 
 export type RoleRow = { code: string; name: string; description: string; permissions: string[] }
 
+// ── editorial ──
+// The workflow is a state machine: each status admits a specific set of transitions. The panel
+// mirrors it so a button that cannot succeed is not offered.
+
+export type AdminArticle = {
+  id: string
+  title: string
+  slug: string
+  summary: string
+  body: string
+  language: string
+  status: string
+  published_at?: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type AdminArticleDetail = {
+  data: AdminArticle
+  sources: { id: string; source_type: string; citation: string; url?: string }[]
+  topics: { id: string; name: string; slug: string }[]
+}
+
+export type AdminTopic = { id: string; name: string; slug: string; status: string; sort_order: number }
+
+export async function adminListArticles(status = '', page = 1, pageSize = 20) {
+  return adminRequest<{ data: AdminArticle[]; total: number; page: number; page_size: number }>(
+    `/admin/articles?status=${encodeURIComponent(status)}&page=${page}&page_size=${pageSize}`,
+  )
+}
+
+export async function adminGetArticle(id: string) {
+  return adminRequest<AdminArticleDetail>(`/admin/articles/${encodeURIComponent(id)}`)
+}
+
+export async function adminCreateArticle(body: {
+  title: string
+  slug: string
+  summary?: string
+  body: string
+  language?: string
+}) {
+  return adminRequest<{ id?: string; data?: { id: string } }>('/admin/articles', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+export async function adminUpdateArticle(
+  id: string,
+  patch: { title?: string; slug?: string; summary?: string; body?: string; language?: string },
+) {
+  return adminRequest<unknown>(`/admin/articles/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  })
+}
+
+// One call per transition. The set is the backend's state machine, not a guess.
+export type ArticleAction = 'submit' | 'review' | 'approve' | 'schedule' | 'publish' | 'unpublish' | 'archive' | 'reject'
+
+export async function adminArticleAction(id: string, action: ArticleAction, payload?: Record<string, unknown>) {
+  return adminRequest<unknown>(`/admin/articles/${encodeURIComponent(id)}/${action}`, {
+    method: 'POST',
+    ...(payload ? { body: JSON.stringify(payload) } : {}),
+  })
+}
+
+export async function adminListTopics() {
+  return adminRequest<{ data: AdminTopic[] }>('/admin/topics')
+}
+
+export async function adminCreateTopic(body: { name: string; slug: string; parent_id?: string; status?: string }) {
+  return adminRequest<{ id?: string }>('/admin/topics', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
 export async function adminListOrders(status = '', page = 1, pageSize = 20) {
   return adminRequest<{ data: AdminOrder[]; total: number }>(
     `/admin/orders?status=${encodeURIComponent(status)}&page=${page}&page_size=${pageSize}`,

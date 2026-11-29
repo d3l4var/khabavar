@@ -12,6 +12,16 @@ import { createRoot } from 'react-dom/client'
 import { Badge, Button, Card, Container, Footer, Grid, Header, StateBlock, useAsync } from '../../shared/components'
 import {
   adminListAudit,
+  adminListArticles,
+  adminGetArticle,
+  adminCreateArticle,
+  adminUpdateArticle,
+  adminArticleAction,
+  adminListTopics,
+  adminCreateTopic,
+  type AdminArticle,
+  type AdminTopic,
+  type ArticleAction,
   adminListOrders,
   beginOIDCLogin,
   completeOIDCLogin,
@@ -45,6 +55,8 @@ const NAV = [
   { label: 'محصولات', href: '#/products' },
   { label: 'انبار', href: '#/stock' },
   { label: 'مرجوعی‌ها', href: '#/returns' },
+  { label: 'مقالات', href: '#/articles' },
+  { label: 'موضوعات', href: '#/topics' },
   { label: 'Audit', href: '#/audit' },
   { label: 'نقش‌ها', href: '#/roles' },
 ]
@@ -682,6 +694,334 @@ function SalesChart({ days }: { days: DaySales[] }) {
   )
 }
 
+
+// ── editorial ────────────────────────────────────────────────────────────────
+//
+// The backend owns the workflow. Each status admits a fixed set of transitions, and the panel
+// offers exactly those: a button that cannot succeed is a button that teaches the editor the
+// wrong model. The map below is the state machine from ADR-CONTENT-001, not a guess.
+
+const ARTICLE_STATUSES = ['DRAFT', 'IN_REVIEW', 'APPROVED', 'SCHEDULED', 'PUBLISHED', 'UNPUBLISHED', 'ARCHIVED'] as const
+
+// Transcribed from allowedTransitions in internal/modules/content/content.go.
+// scripts/audit-article-statuses.py fails the build if the two drift.
+const TRANSITIONS: Record<string, ArticleAction[]> = {
+  DRAFT: ['submit'],
+  IN_REVIEW: ['approve', 'reject'],
+  APPROVED: ['schedule', 'publish', 'reject'],
+  SCHEDULED: ['publish'],
+  PUBLISHED: ['unpublish', 'archive'],
+  UNPUBLISHED: ['publish', 'archive'],
+  ARCHIVED: [],
+}
+
+const ACTION_LABEL: Record<ArticleAction, string> = {
+  submit: 'ارسال به بازبینی',
+  review: 'بازبینی',
+  approve: 'تأیید',
+  schedule: 'زمان‌بندی',
+  publish: 'انتشار',
+  unpublish: 'لغو انتشار',
+  archive: 'بایگانی',
+  reject: 'رد',
+}
+
+function statusTone(status: string) {
+  if (status === 'PUBLISHED') return 'success' as const
+  if (status === 'ARCHIVED' || status === 'IN_REVIEW' || status === 'UNPUBLISHED') return 'neutral' as const
+  if (status === 'DRAFT') return 'warning' as const
+  return 'neutral' as const
+}
+
+function ArticlesScreen() {
+  const [status, setStatus] = useState('')
+  const [creating, setCreating] = useState(false)
+  const [title, setTitle] = useState('')
+  const [slug, setSlug] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+  const articles = useAsync(() => adminListArticles(status), [status])
+
+  const create = async () => {
+    setBusy(true)
+    setErr(null)
+    try {
+      await adminCreateArticle({ title, slug, body: '', summary: '', language: 'fa' })
+      setCreating(false)
+      setTitle('')
+      setSlug('')
+      articles.retry()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'ایجاد مقاله ناموفق بود.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Container>
+      <h1 style={{ marginTop: 'var(--kh-space-5)' }}>مقالات</h1>
+      <div style={{ display: 'flex', gap: 'var(--kh-space-2)', marginBottom: 'var(--kh-space-4)', flexWrap: 'wrap' }}>
+        {['', ...ARTICLE_STATUSES].map((s) => (
+          <Button key={s || 'all'} variant={status === s ? 'primary' : 'ghost'} onClick={() => setStatus(s)}>
+            {s || 'همه'}
+          </Button>
+        ))}
+        <Button variant="primary" onClick={() => setCreating((v) => !v)}>
+          مقالهٔ جدید
+        </Button>
+      </div>
+
+      {creating ? (
+        <Card>
+          <div style={{ display: 'grid', gap: 'var(--kh-space-2)', maxWidth: 480 }}>
+            <label htmlFor="new-article-title">عنوان</label>
+            <input id="new-article-title" value={title} onChange={(e) => setTitle(e.target.value)} />
+            <label htmlFor="new-article-slug">اسلاگ</label>
+            <input id="new-article-slug" value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="deep-sleep" />
+            {err ? <StateBlock kind="error" message={err} /> : null}
+            <Button variant="primary" onClick={create} disabled={busy || !title || !slug}>
+              {busy ? 'در حال ایجاد…' : 'ایجاد'}
+            </Button>
+          </div>
+        </Card>
+      ) : null}
+
+      {articles.loading ? <StateBlock kind="loading" /> : null}
+      {articles.error ? <StateBlock kind="error" message={articles.error} onRetry={articles.retry} /> : null}
+      {articles.data && (articles.data.data ?? []).length === 0 ? (
+        <StateBlock kind="empty" message="مقاله‌ای با این فیلتر نیست." />
+      ) : null}
+      {articles.data && (articles.data.data ?? []).length > 0 ? (
+        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <thead>
+            <tr style={{ textAlign: 'start', color: 'var(--kh-text-muted)', fontSize: 'var(--kh-text-sm)' }}>
+              <th>عنوان</th>
+              <th>اسلاگ</th>
+              <th>وضعیت</th>
+              <th>به‌روزرسانی</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(articles.data.data ?? []).map((a: AdminArticle) => (
+              <tr key={a.id} style={{ borderTop: '1px solid var(--kh-border)' }}>
+                <td style={{ padding: 'var(--kh-space-2)' }}>
+                  <a href={`#/article/${encodeURIComponent(a.id)}`} style={{ color: 'var(--kh-text)' }}>
+                    {a.title}
+                  </a>
+                </td>
+                <td style={{ color: 'var(--kh-text-muted)' }}>/{a.slug}</td>
+                <td>
+                  <Badge tone={statusTone(a.status)}>{a.status}</Badge>
+                </td>
+                <td style={{ color: 'var(--kh-text-muted)', fontSize: 'var(--kh-text-sm)' }}>
+                  {new Date(a.updated_at).toLocaleDateString('fa-IR')}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+    </Container>
+  )
+}
+
+function ArticleScreen({ id }: { id: string }) {
+  const detail = useAsync(() => adminGetArticle(id), [id])
+  const [title, setTitle] = useState('')
+  const [slug, setSlug] = useState('')
+  const [summary, setSummary] = useState('')
+  const [body, setBody] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState<string | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+
+  // Seed the fields once the article arrives; the editor owns them after that.
+  useEffect(() => {
+    const a = detail.data?.data
+    if (!a) return
+    setTitle(a.title)
+    setSlug(a.slug)
+    setSummary(a.summary ?? '')
+    setBody(a.body ?? '')
+  }, [detail.data])
+
+  const status = detail.data?.data?.status ?? ''
+  const allowed = TRANSITIONS[status] ?? []
+
+  const save = async () => {
+    setBusy(true)
+    setErr(null)
+    setNote(null)
+    try {
+      await adminUpdateArticle(id, { title, slug, summary, body })
+      setNote('ذخیره شد.')
+      detail.retry()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'ذخیره ناموفق بود.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const act = async (action: ArticleAction) => {
+    setBusy(true)
+    setErr(null)
+    setNote(null)
+    try {
+      await adminArticleAction(id, action)
+      setNote(`«${ACTION_LABEL[action]}» انجام شد.`)
+      detail.retry()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'عملیات ناموفق بود.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Container>
+      <p style={{ marginTop: 'var(--kh-space-5)' }}>
+        <a href="#/articles" style={{ color: 'var(--kh-text-muted)' }}>‹ مقالات</a>
+      </p>
+      {detail.loading ? <StateBlock kind="loading" /> : null}
+      {detail.error ? <StateBlock kind="error" message={detail.error} onRetry={detail.retry} /> : null}
+      {detail.data ? (
+        <>
+          <h1 style={{ display: 'flex', alignItems: 'center', gap: 'var(--kh-space-2)' }}>
+            {detail.data.data.title}
+            <Badge tone={statusTone(status)}>{status}</Badge>
+          </h1>
+
+          <Card>
+            <div style={{ display: 'grid', gap: 'var(--kh-space-2)', maxWidth: 720 }}>
+              <label htmlFor="art-title">عنوان</label>
+              <input id="art-title" value={title} onChange={(e) => setTitle(e.target.value)} />
+              <label htmlFor="art-slug">اسلاگ</label>
+              <input id="art-slug" value={slug} onChange={(e) => setSlug(e.target.value)} />
+              <label htmlFor="art-summary">خلاصه</label>
+              <textarea id="art-summary" rows={2} value={summary} onChange={(e) => setSummary(e.target.value)} />
+              <label htmlFor="art-body">متن</label>
+              <textarea id="art-body" rows={12} value={body} onChange={(e) => setBody(e.target.value)} />
+              <div style={{ display: 'flex', gap: 'var(--kh-space-2)' }}>
+                <Button variant="primary" onClick={save} disabled={busy}>
+                  {busy ? 'در حال ذخیره…' : 'ذخیره'}
+                </Button>
+              </div>
+            </div>
+          </Card>
+
+          <h2 style={{ marginTop: 'var(--kh-space-5)' }}>گردش کار</h2>
+          {allowed.length === 0 ? (
+            <StateBlock kind="empty" message={`وضعیت ${status} انتقالی ندارد.`} />
+          ) : (
+            <div style={{ display: 'flex', gap: 'var(--kh-space-2)', flexWrap: 'wrap' }}>
+              {allowed.map((a) => (
+                <Button key={a} variant={a === 'reject' || a === 'archive' ? 'ghost' : 'primary'} onClick={() => act(a)} disabled={busy}>
+                  {ACTION_LABEL[a]}
+                </Button>
+              ))}
+            </div>
+          )}
+          {note ? <p style={{ color: 'var(--kh-success, green)' }}>{note}</p> : null}
+          {err ? <StateBlock kind="error" message={err} /> : null}
+
+          <h2 style={{ marginTop: 'var(--kh-space-5)' }}>منابع</h2>
+          {(detail.data.sources ?? []).length === 0 ? (
+            <StateBlock kind="empty" message="منبعی ثبت نشده — مقاله بدون منبع منتشر نمی‌شود." />
+          ) : (
+            <ul>
+              {detail.data.sources.map((src) => (
+                <li key={src.id}>
+                  {src.citation} <span style={{ color: 'var(--kh-text-muted)' }}>({src.source_type})</span>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <h2 style={{ marginTop: 'var(--kh-space-5)' }}>موضوعات</h2>
+          {(detail.data.topics ?? []).length === 0 ? (
+            <StateBlock kind="empty" message="به هیچ موضوعی وصل نیست." />
+          ) : (
+            <div style={{ display: 'flex', gap: 'var(--kh-space-2)', flexWrap: 'wrap' }}>
+              {detail.data.topics.map((t) => (
+                <Badge key={t.id} tone="neutral">{t.name}</Badge>
+              ))}
+            </div>
+          )}
+        </>
+      ) : null}
+    </Container>
+  )
+}
+
+function TopicsScreen() {
+  const topics = useAsync(() => adminListTopics(), [])
+  const [name, setName] = useState('')
+  const [slug, setSlug] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState<string | null>(null)
+
+  const create = async () => {
+    setBusy(true)
+    setErr(null)
+    try {
+      await adminCreateTopic({ name, slug, status: 'ACTIVE' })
+      setName('')
+      setSlug('')
+      topics.retry()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'ایجاد موضوع ناموفق بود.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Container>
+      <h1 style={{ marginTop: 'var(--kh-space-5)' }}>موضوعات</h1>
+      <Card>
+        <div style={{ display: 'grid', gap: 'var(--kh-space-2)', maxWidth: 420 }}>
+          <label htmlFor="topic-name">نام</label>
+          <input id="topic-name" value={name} onChange={(e) => setName(e.target.value)} />
+          <label htmlFor="topic-slug">اسلاگ</label>
+          <input id="topic-slug" value={slug} onChange={(e) => setSlug(e.target.value)} />
+          {err ? <StateBlock kind="error" message={err} /> : null}
+          <Button variant="primary" onClick={create} disabled={busy || !name || !slug}>
+            {busy ? 'در حال ایجاد…' : 'افزودن موضوع'}
+          </Button>
+        </div>
+      </Card>
+
+      {topics.loading ? <StateBlock kind="loading" /> : null}
+      {topics.error ? <StateBlock kind="error" message={topics.error} onRetry={topics.retry} /> : null}
+      {topics.data && (topics.data.data ?? []).length === 0 ? <StateBlock kind="empty" message="موضوعی نیست." /> : null}
+      {topics.data && (topics.data.data ?? []).length > 0 ? (
+        <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: 'var(--kh-space-4)' }}>
+          <thead>
+            <tr style={{ textAlign: 'start', color: 'var(--kh-text-muted)', fontSize: 'var(--kh-text-sm)' }}>
+              <th>نام</th>
+              <th>اسلاگ</th>
+              <th>وضعیت</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(topics.data.data ?? []).map((t: AdminTopic) => (
+              <tr key={t.id} style={{ borderTop: '1px solid var(--kh-border)' }}>
+                <td style={{ padding: 'var(--kh-space-2)' }}>{t.name}</td>
+                <td style={{ color: 'var(--kh-text-muted)' }}>/{t.slug}</td>
+                <td>
+                  <Badge tone={t.status === 'ACTIVE' ? 'success' : 'neutral'}>{t.status}</Badge>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+    </Container>
+  )
+}
+
 function DashboardScreen() {
   const dash = useAsync(() => getDashboard(), [])
 
@@ -800,6 +1140,15 @@ function App() {
       break
     case 'returns':
       screen = <ReturnsScreen />
+      break
+    case 'articles':
+      screen = <ArticlesScreen />
+      break
+    case 'article':
+      screen = <ArticleScreen id={route.param ?? ''} />
+      break
+    case 'topics':
+      screen = <TopicsScreen />
       break
     case 'audit':
       screen = <AuditScreen />
