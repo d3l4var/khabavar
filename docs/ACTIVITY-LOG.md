@@ -3860,3 +3860,82 @@ mounted: 138 | declared: 138 (api 134, site 5)
 ۱) `FUNC` فقط نام تابع را کلید می‌کرد؛ بسته‌ای که هم `(*Service).CreateRefund` و هم `(*DBStore).CreateRefund` دارد، متد store را برمی‌داشت. حالا گیرندهٔ `*Service` برنده است.
 ۲) `CALL` فراخوانی‌های سطح‌بسته (`decideReturnHandler(...)`) و method-value (`svc.SubmitForReview`) را نمی‌دید.
 ۳) مجموعهٔ `seen` بین شاخه‌های خواهر مشترک بود و یک شاخهٔ بن‌بست، شاخهٔ بعدی را مسموم می‌کرد.
+
+## §۵.۲۵ — [فاز ۴.۱] داشبورد پنل: دو ماژول را می‌خواند، هیچ جدولی را مالک نیست
+
+**تاریخ:** ۲۰۲۶-۱۱-۲۹ · **کامیت:** `a2f77e4` · **CI:** `46213413728` ✓ ۱۵/۱۵
+
+### چه ساخته شد
+
+| لایه | فایل | نقش |
+|---|---|---|
+| ماژول | `internal/modules/reporting/reporting.go` | `Dashboard` — دو reader را ترکیب می‌کند |
+| seam | `commerce.SetStatsStore` · `inventory.SetStockHealthStore` | هر ماژول برای جدول خودش پاسخ می‌دهد |
+| adapter | `cmd/khabavar/routes.go` | تنها جایی که هر دو shape را می‌شناسد |
+| روت | `GET /api/v1/admin/reports/dashboard` | مجوز `reports.view` |
+| فرانت | `web/admin #/dashboard` | چهار KPI + نمودار میله‌ای + جدول |
+
+### دو تصمیم
+
+- **درآمد = `paid_total`، نه `grand_total`.** سفارش ثبت‌شده و پرداخت‌نشده درآمد نیست.
+- **موجودی = `on_hand − reserved`.** کالایی با ۱۰ عدد و ۱۰ رزرو قابل فروش نیست.
+
+سری هفت‌روزه روزهای بدون سفارش را هم دارد: شکاف در نمودار «داده نداریم» خوانده می‌شود، در حالی که واقعیت «فروش نداشتیم» است.
+
+### باگی که از seed بیرون افتاد
+
+`openOrderStatuses` مقدار `"PROCESSING"` داشت که **در `orders_status_check` وجود ندارد**. شمارش سفارش‌های باز برای همیشه `IN_FULFILLMENT` و `PARTIALLY_SHIPPED` را از دست می‌داد. enum مرجع است، نه حدس.
+
+### حفره‌ای در گیت a11y که بسته شد
+
+هر صفحهٔ ادمین **در حالت خارج از حساب** سنجیده می‌شد — یعنی بلوک خطا، نه خود صفحه. `KH_A11Y_TOKEN` اضافه شد: توکن را قبل از axe در sessionStorage می‌گذارد. `/#/dashboard` از ۱۳ قاعده به ۱۵ رفت.
+
+### شاهد
+
+```
+GET /admin/reports/dashboard   بدون توکن → 401 · با توکن → open 4 · sales_today 1850000
+/#/dashboard                   h1 «داشبورد» · ۷ میله · ۷ ردیف جدول · aria-label روی نمودار
+```
+
+---
+
+## §۵.۲۶ — [فاز ۳.۰] seam حامل، پیش از انتخاب حامل
+
+**تاریخ:** ۲۰۲۶-۱۱-۲۹ · **کامیت:** `945dbe4` · **CI:** `46215989130` ✓ ۱۵/۱۵
+
+### چه ساخته شد
+
+```
+fulfillment.CarrierAdapter    CreateShipment / Track / Name
+fulfillment.MockCarrier       قطعی، و در شمارهٔ رهگیری MOCK- می‌نویسد
+KH_CARRIER_ADAPTER            mock | post | chapar
+```
+
+### دو قاعده‌ای که در خود interface نشسته‌اند، نه در مستند
+
+- **`CreateShipment` شمارهٔ رهگیری حامل را برمی‌گرداند؛ سیستم هیچ‌وقت یکی نمی‌سازد.** شمارهٔ جعلی از شمارهٔ غایب بدتر است: مشتری دنبال بسته‌ای می‌رود که وجود ندارد. به همین دلیل mock پیشوند `MOCK-` می‌گذارد — شماره‌ای که واقعی به نظر برسد را اپراتور در سایت حامل می‌چسباند و بعد باگ ثبت می‌کند.
+- **`Track` فقط‌خواندنی و ممکن است کند باشد؛ فراخوان نباید تراکنش را روی آن نگه دارد.**
+
+seam اختیاری است: فروشگاهی که حامل ندارد باید بتواند shipment را دستی با شمارهٔ تایپ‌شده ثبت کند، پس `Service.Carrier()` مقدار nil می‌دهد نه panic.
+
+### گیت تازه: `scripts/audit-adapters.py`
+
+برای هر seam پنج چیز را می‌سنجد: interface، mock، کلید پیکربندی، switch انتخاب، مستندسازی. اگر یکی نباشد، «با پیکربندی عوضش کن» تبدیل می‌شود به «کد را عوض کن و دوباره مستقر کن» — همان چیزی که seam برای جلوگیری از آن ساخته شد.
+
+```
+payment   PaymentGateway   MockGateway    KH_PAYMENT_ADAPTER     ok
+sms       SMSProvider      MockSMS        KH_SMS_ADAPTER         ok
+storage   StorageAdapter   LocalStorage   KH_STORAGE_ADAPTER     ok
+carrier   CarrierAdapter   MockCarrier    KH_CARRIER_ADAPTER     ok
+ADAPTER SEAMS: 4/4 swappable by configuration alone
+```
+
+گیت عمداً شکسته شد (تغییر نام کلید) و با `MISSING config key` و exit 1 برگشت، پیش از آنکه به آن اعتماد شود.
+
+### دو نقص واقعی a11y که همین گیت پیدا کرد
+
+`select` نوع حرکت و `input` مقدار در صفحهٔ انبار **نام دسترس‌پذیر نداشتند**. axe هر دو را critical گزارش کرد، سه اجرای پشت‌سرهم — race نبود، دو باگ واقعی که تا وقتی صفحه فقط خارج از حساب سنجیده می‌شد نامرئی بودند.
+
+```
+a11y: 17 routes, clean on three consecutive runs with a real token
+```
