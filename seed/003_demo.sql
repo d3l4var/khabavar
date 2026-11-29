@@ -121,3 +121,15 @@ WHERE client_id = 'khabavar-magazine';
 UPDATE product_price_records
 SET approved_by = '00000000-0000-4000-8000-0000000000a1'
 WHERE approved_by IS NULL;
+
+-- ── categories for the demo products ─────────────────────────────────────────
+-- Without this the storefront's category filter works and returns nothing: the chips render, the
+-- heading resolves, and the customer sees "۰ محصول". The filter was never broken — the data had
+-- no category to filter on, which is the kind of gap a UI test passes straight through.
+INSERT INTO product_categories (product_id, category_id)
+SELECT p.id, c.id
+  FROM products p, categories c
+ WHERE (p.slug = 'balish-tebbi-khab' AND c.slug = 'orthopedic-pillows')
+    OR (p.slug = 'matras-rafahat'    AND c.slug = 'mattresses')
+    OR (p.slug = 'chiragh-motaleh'   AND c.slug = 'sleep-accessories')
+ON CONFLICT DO NOTHING;

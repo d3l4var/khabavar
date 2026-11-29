@@ -122,9 +122,31 @@ export async function getProduct(id: string) {
   return request<{ data: Product }>(`/products/${encodeURIComponent(id)}`)
 }
 
-export async function searchProducts(q: string, page = 1, pageSize = 20) {
+export type ProductSort = 'relevance' | 'newest' | 'price_asc' | 'price_desc'
+
+export type ProductQuery = {
+  q?: string
+  categorySlug?: string
+  brandSlug?: string
+  sort?: ProductSort
+  page?: number
+  pageSize?: number
+}
+
+// The endpoint accepts category_slug, brand_slug and sort; the storefront used to send only q, so
+// a customer could search but not narrow. Building the query here keeps the filter vocabulary in
+// one place instead of scattered across screens.
+export async function searchProducts(opts: ProductQuery | string = {}) {
+  const o: ProductQuery = typeof opts === 'string' ? { q: opts } : opts
+  const params = new URLSearchParams()
+  if (o.q) params.set('q', o.q)
+  if (o.categorySlug) params.set('category_slug', o.categorySlug)
+  if (o.brandSlug) params.set('brand_slug', o.brandSlug)
+  if (o.sort) params.set('sort', o.sort)
+  params.set('page', String(o.page ?? 1))
+  params.set('page_size', String(o.pageSize ?? 20))
   return request<{ data: { product: Product; snippet: string }[]; total: number }>(
-    `/products/search?q=${encodeURIComponent(q)}&page=${page}&page_size=${pageSize}`,
+    `/products/search?${params.toString()}`,
   )
 }
 

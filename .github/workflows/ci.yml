@@ -107,7 +107,12 @@ jobs:
       - name: build the apps
         run: |
           cd web && npm ci --no-audit --no-fund
-          for app in main shop admin magazine; do (cd "$app" && npm run build); done
+          # VITE_API_BASE must be set at build time: without it the apps fall back to their own
+          # origin and every API call returns index.html. The a11y gate only reads markup so it
+          # would not notice, but the artifact would be wrong.
+          for app in main shop admin magazine; do
+            (cd "$app" && VITE_API_BASE="http://127.0.0.1:8099/api/v1" npm run build)
+          done
       - name: axe (WCAG 2 A/AA)
         env:
           # The install step writes to /usr/local/bin; the script defaults to ~/.local/bin.
@@ -115,14 +120,9 @@ jobs:
         run: |
           set -euo pipefail
           # Every app's home page, then the routes with real controls on them.
-          for app in main shop admin magazine; do
-            node scripts/a11y-audit.mjs "web/$app/dist" /
-          done
-          node scripts/a11y-audit.mjs web/shop/dist "/#/cart"
-          node scripts/a11y-audit.mjs web/shop/dist "/#/checkout"
-          node scripts/a11y-audit.mjs web/admin/dist "/#/returns"
-          node scripts/a11y-audit.mjs web/admin/dist "/#/stock"
-          node scripts/a11y-audit.mjs web/magazine/dist "/#/topics"
+          # Every route lives in scripts/a11y-routes.json. The list used to be written here by
+          # hand and drifted the moment a screen was added.
+          bash scripts/a11y-all.sh
 
   # ── gate 2: openapi-validate ────────────────────────────────────────────────
   config-audit:

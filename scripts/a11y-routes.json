@@ -1,0 +1,32 @@
+{
+  "_comment": "Every route a person can land on, per app. The a11y gate used to audit nine of these; a page nobody audits is a page nobody has looked at. Add a route here when you add a screen.",
+  "apps": {
+    "main": {
+      "dist": "web/main/dist",
+      "routes": ["/", "/#/shop", "/#/magazine", "/#/search"]
+    },
+    "shop": {
+      "dist": "web/shop/dist",
+      "routes": ["/", "/#/cart", "/#/checkout"]
+    },
+    "admin": {
+      "dist": "web/admin/dist",
+      "routes": ["/", "/#/orders", "/#/products", "/#/stock", "/#/returns", "/#/audit", "/#/roles"]
+    },
+    "magazine": {
+      "dist": "web/magazine/dist",
+      "routes": ["/", "/#/topics"]
+    }
+  },
+  "_dynamic_comment": "Routes that need a real id/slug from the database. They are audited separately once the seed provides the values, because a 404 page passes axe and proves nothing.",
+  "dynamic": {
+    "main": [["/#/product/{productId}", "product"], ["/#/article/{slug}", "article"]],
+    "shop": [
+      ["/#/product/{productId}", "product"],
+      ["/#/category/{categorySlug}", "category"],
+      ["/#/order/{orderNumber}", "order"]
+    ],
+    "admin": [["/#/product/{productId}", "product"]],
+    "magazine": [["/#/topic/{topicSlug}", "topic"], ["/#/article/{articleSlug}", "article"]]
+  }
+}

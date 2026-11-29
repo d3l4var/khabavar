@@ -60,7 +60,7 @@ function parseRoute(hash: string): { name: string; param: string; query: URLSear
 
 function HomeScreen() {
   const articles = useAsync(() => listArticles(1, 6), [])
-  const products = useAsync(() => searchProducts('', 1, 6), [])
+  const products = useAsync(() => searchProducts({ pageSize: 6 }), [])
 
   return (
     <Container>
@@ -111,7 +111,7 @@ function HomeScreen() {
 function ShopScreen() {
   const [term, setTerm] = useState('')
   const [submitted, setSubmitted] = useState('')
-  const result = useAsync(() => searchProducts(submitted, 1, 24), [submitted])
+  const result = useAsync(() => searchProducts({ q: submitted, pageSize: 24 }), [submitted])
 
   return (
     <Container>

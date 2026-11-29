@@ -14,7 +14,9 @@ import {
   getOrderByNumber,
   getProduct,
   getVariantPrice,
+  listCategories,
   searchProducts,
+  type CategoryNode,
   type OrderItemInput,
   type Product,
 } from '../../shared/api'
@@ -86,6 +88,7 @@ function parseRoute(hash: string) {
   if (segs.length === 0) return { name: 'list', param: '' }
   if (segs[0] === 'product' && segs[1]) return { name: 'product', param: decodeURIComponent(segs[1]) }
   if (segs[0] === 'order' && segs[1]) return { name: 'order', param: decodeURIComponent(segs[1]) }
+  if (segs[0] === 'category' && segs[1]) return { name: 'category', param: decodeURIComponent(segs[1]) }
   return { name: segs[0], param: segs[1] ?? '' }
 }
 
@@ -158,19 +161,81 @@ function PaymentScreen() {
   )
 }
 
-function ListScreen({ cart }: { cart: ReturnType<typeof useCart> }) {
+// The sorts the API actually implements. Offering a sort the backend ignores is worse than
+// offering none: the customer believes the list changed and it did not.
+const SORTS = [
+  { value: 'relevance', label: 'مرتبط‌ترین' },
+  { value: 'newest', label: 'جدیدترین' },
+  { value: 'price_asc', label: 'ارزان‌ترین' },
+  { value: 'price_desc', label: 'گران‌ترین' },
+] as const
+
+type SortValue = (typeof SORTS)[number]['value']
+
+// Flatten the category tree into chips: a customer browsing sleep products wants "تشک" and its
+// children in one row, not a tree they have to open.
+function flattenCategories(nodes: CategoryNode[], depth = 0): { slug: string; name: string; depth: number }[] {
+  return nodes.flatMap((n) => [
+    { slug: n.slug, name: n.name, depth },
+    ...flattenCategories(n.children ?? [], depth + 1),
+  ])
+}
+
+function ListScreen({ cart, categorySlug }: { cart: ReturnType<typeof useCart>; categorySlug?: string }) {
   const [term, setTerm] = useState('')
   const [submitted, setSubmitted] = useState('')
-  const result = useAsync(() => searchProducts(submitted, 1, 24), [submitted])
+  const [sort, setSort] = useState<SortValue>('relevance')
+  const [brand, setBrand] = useState('')
+
+  const categories = useAsync(() => listCategories(), [])
+  const result = useAsync(
+    () => searchProducts({ q: submitted, categorySlug, brandSlug: brand || undefined, sort, pageSize: 24 }),
+    [submitted, categorySlug, brand, sort],
+  )
+
+  // Suggestions come from the same endpoint with a small page size. A second suggestions API
+  // would be a second thing to keep in sync with the search it is supposed to predict.
+  const [suggestions, setSuggestions] = useState<string[]>([])
+  useEffect(() => {
+    const q = term.trim()
+    if (q.length < 2) {
+      setSuggestions([])
+      return
+    }
+    let cancelled = false
+    const timer = setTimeout(() => {
+      searchProducts({ q, pageSize: 6 })
+        .then((r) => {
+          if (!cancelled) setSuggestions((r.data ?? []).map((h) => h.product.title).slice(0, 6))
+        })
+        .catch(() => {
+          if (!cancelled) setSuggestions([])
+        })
+    }, 250)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [term])
+
+  const chips = flattenCategories(categories.data?.data ?? [])
+  const activeCategory = categorySlug ?? ''
+  const total = result.data?.total ?? 0
 
   return (
     <Container>
-      <h1 style={{ marginTop: 'var(--kh-space-5)' }}>فروشگاه خواب‌آور</h1>
+      <h1 style={{ marginTop: 'var(--kh-space-5)' }}>
+        {activeCategory
+          ? (chips.find((c) => c.slug === activeCategory)?.name ?? 'دسته')
+          : 'فروشگاه خواب‌آور'}
+      </h1>
+
       <form
         onSubmit={(e) => {
           e.preventDefault()
           setSubmitted(term.trim())
         }}
+        role="search"
         style={{ display: 'flex', gap: 'var(--kh-space-2)', margin: 'var(--kh-space-4) 0' }}
       >
         <input
@@ -178,15 +243,83 @@ function ListScreen({ cart }: { cart: ReturnType<typeof useCart> }) {
           onChange={(e) => setTerm(e.target.value)}
           placeholder="جست‌وجوی محصول…"
           aria-label="جست‌وجوی محصول"
+          list="kh-suggestions"
+          autoComplete="off"
           style={{ flex: 1, padding: 'var(--kh-space-3)', borderRadius: 'var(--kh-radius-sm)', border: '1px solid var(--kh-border)', background: 'var(--kh-surface)', color: 'var(--kh-text)', font: 'inherit' }}
         />
+        <datalist id="kh-suggestions">
+          {suggestions.map((s) => (
+            <option key={s} value={s} />
+          ))}
+        </datalist>
         <Button type="submit">جست‌وجو</Button>
         <Button href="#/cart" variant="ghost">
           سبد ({cart.lines.length})
         </Button>
       </form>
 
-      {result.loading ? <StateBlock kind="loading" /> : null}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--kh-space-2)', alignItems: 'center', marginBottom: 'var(--kh-space-3)' }}>
+        <label htmlFor="kh-sort" style={{ fontSize: 'var(--kh-text-sm)', color: 'var(--kh-text-muted)' }}>
+          مرتب‌سازی
+        </label>
+        <select
+          id="kh-sort"
+          value={sort}
+          onChange={(e) => setSort(e.target.value as SortValue)}
+          style={{ padding: 'var(--kh-space-2)', borderRadius: 'var(--kh-radius-sm)', border: '1px solid var(--kh-border)', background: 'var(--kh-surface)', color: 'var(--kh-text)', font: 'inherit' }}
+        >
+          {SORTS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+
+        <label htmlFor="kh-brand" style={{ fontSize: 'var(--kh-text-sm)', color: 'var(--kh-text-muted)', marginInlineStart: 'var(--kh-space-3)' }}>
+          برند
+        </label>
+        <input
+          id="kh-brand"
+          value={brand}
+          onChange={(e) => setBrand(e.target.value.trim())}
+          placeholder="همه"
+          style={{ width: '8rem', padding: 'var(--kh-space-2)', borderRadius: 'var(--kh-radius-sm)', border: '1px solid var(--kh-border)', background: 'var(--kh-surface)', color: 'var(--kh-text)', font: 'inherit' }}
+        />
+      </div>
+
+      {chips.length > 0 ? (
+        <nav aria-label="دسته‌بندی‌ها" style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--kh-space-2)', marginBottom: 'var(--kh-space-4)' }}>
+          <a
+            href="#/"
+            aria-current={activeCategory === '' ? 'page' : undefined}
+            style={{ padding: 'var(--kh-space-1) var(--kh-space-3)', borderRadius: 999, border: '1px solid var(--kh-border)', textDecoration: 'none', color: 'var(--kh-text)' }}
+          >
+            همه
+          </a>
+          {chips.map((c) => (
+            <a
+              key={c.slug}
+              href={`#/category/${encodeURIComponent(c.slug)}`}
+              aria-current={activeCategory === c.slug ? 'page' : undefined}
+              style={{
+                padding: 'var(--kh-space-1) var(--kh-space-3)',
+                borderRadius: 999,
+                border: '1px solid var(--kh-border)',
+                textDecoration: 'none',
+                color: 'var(--kh-text)',
+                fontSize: c.depth > 0 ? 'var(--kh-text-sm)' : undefined,
+              }}
+            >
+              {c.name}
+            </a>
+          ))}
+        </nav>
+      ) : null}
+
+      <p aria-live="polite" style={{ margin: '0 0 var(--kh-space-3)', color: 'var(--kh-text-muted)', fontSize: 'var(--kh-text-sm)' }}>
+        {result.loading ? 'در حال بارگذاری…' : `${total.toLocaleString('fa-IR')} محصول`}
+      </p>
+
       {result.error ? <StateBlock kind="error" message={result.error} onRetry={result.retry} /> : null}
       {result.data && (result.data.data ?? []).length === 0 ? <StateBlock kind="empty" message="محصولی پیدا نشد." /> : null}
       {result.data && (result.data.data ?? []).length > 0 ? (
@@ -449,6 +582,9 @@ function App() {
   switch (route.name) {
     case 'list':
       screen = <ListScreen cart={cart} />
+      break
+    case 'category':
+      screen = <ListScreen cart={cart} categorySlug={route.param} />
       break
     case 'product':
       screen = <ProductScreen id={route.param} cart={cart} />
