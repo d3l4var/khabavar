@@ -295,6 +295,9 @@ func mountRoutes(api *apiMux, s services) {
 	api.public("GET /api/v1/categories", catalog.CategoryTreeHandler(s.catalog))
 	api.public("GET /api/v1/categories/{id}/products", catalog.ListProductsByCategoryHandler(s.catalog))
 	api.public("GET /api/v1/products/{id}", catalog.ProductDetailHandler(s.catalog))
+	// The canonical list. /products/search answers the same handler with a query; a bare
+	// /products was missing, so every client that tried the REST convention got a 404.
+	api.public("GET /api/v1/products", catalog.SearchProductsHandler(s.catalog))
 	api.public("GET /api/v1/products/search", catalog.SearchProductsHandler(s.catalog))
 
 	// ── contract aliases (R-07) ────────────────────────────────────────────────

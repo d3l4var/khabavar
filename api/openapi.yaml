@@ -2802,6 +2802,28 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /products:
+    get:
+      operationId: getProducts
+      tags: [catalog]
+      summary: فهرست محصولات منتشرشده (صفحه‌بندی‌شده)
+      description: |
+        فهرست متعارف. پیش از این وجود نداشت و هر کلاینتی که قرارداد REST را امتحان می‌کرد ۴۰۴
+        می‌گرفت؛ پاسخ از همان handler جست‌وجو می‌آید با پارامترهای اختیاری.
+        /products/search همان handler است با q؛ فهرست کامل از همین مسیر بیاید.
+      security: []
+      parameters:
+        - { name: page, in: query, required: false, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: page_size, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: category_slug, in: query, required: false, schema: { type: string } }
+        - { name: brand_slug, in: query, required: false, schema: { type: string } }
+        - { name: sort, in: query, required: false, schema: { type: string, enum: [relevance, newest, price_asc, price_desc] } }
+      responses:
+        "200": { description: پاسخ موفق }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /products/search:
     get:
       operationId: getProductsSearch
