@@ -42,6 +42,7 @@ type Config struct {
 	StorefrontBaseURL    string // where /payments/return sends the browser
 	SmsAdapter           string
 	StorageAdapter       string
+	CarrierAdapter       string
 	StorageLocalRoot     string
 	S3Endpoint           string
 	S3Region             string
@@ -110,6 +111,7 @@ func Load() (Config, error) {
 		StorefrontBaseURL:    getenv("KH_STOREFRONT_BASE_URL", "https://shop.khabavar.ir"),
 		SmsAdapter:           getenv("KH_SMS_ADAPTER", "mock"),
 		StorageAdapter:       getenv("KH_STORAGE_ADAPTER", "local"),
+		CarrierAdapter:       getenv("KH_CARRIER_ADAPTER", "mock"),
 		S3Endpoint:           getenv("KH_S3_ENDPOINT", ""),
 		S3Region:             getenv("KH_S3_REGION", "default"),
 		S3Bucket:             getenv("KH_S3_BUCKET", ""),

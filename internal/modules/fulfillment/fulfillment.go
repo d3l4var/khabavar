@@ -176,7 +176,8 @@ type Store interface {
 type Service struct {
 	store   Store
 	now     func() time.Time
-	auditor AuditRecorder // optional; nil → no audit writes
+	auditor AuditRecorder  // optional; nil → no audit writes
+	carrier CarrierAdapter // optional; nil → no carrier calls
 }
 
 // AuditRecorder records a sensitive action (IAM §۷). Declared here so fulfillment stays

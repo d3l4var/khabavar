@@ -183,6 +183,7 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger, pool *d
 
 	fulSvc := fulfillment.NewService(fulfillment.NewDBStore(pool.Pool))
 	fulSvc.SetAuditor(auditor)
+	fulSvc.SetCarrier(carrierAdapter(cfg))
 
 	// The dashboard reads two modules without owning either table: each module answers for its
 	// own data through a narrow interface, and the adapters below translate.
@@ -334,6 +335,17 @@ func paymentGateway(cfg config.Config) commerce.PaymentGateway {
 
 // mediaStorage selects the object-store adapter. Local disk is the default; s3 covers ArvanCloud,
 // AWS, MinIO and anything else speaking the protocol.
+// carrierAdapter picks the shipping carrier. Only the mock exists: no carrier is contracted, and
+// a real one is a new file plus a case here (ADR-ARCH-011).
+func carrierAdapter(cfg config.Config) fulfillment.CarrierAdapter {
+	switch cfg.CarrierAdapter {
+	case "", "mock":
+		return fulfillment.MockCarrier{}
+	default:
+		panic("unknown KH_CARRIER_ADAPTER: " + cfg.CarrierAdapter)
+	}
+}
+
 func mediaStorage(cfg config.Config) media.StorageAdapter {
 	switch cfg.StorageAdapter {
 	case "", "local":

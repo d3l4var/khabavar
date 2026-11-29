@@ -372,14 +372,26 @@ function StockScreen() {
             </option>
           ))}
         </select>
-        <select value={form.movement_type} onChange={(e) => setForm({ ...form, movement_type: e.target.value })} style={{ padding: 'var(--kh-space-2)' }}>
+        <select
+          aria-label="نوع حرکت"
+          value={form.movement_type}
+          onChange={(e) => setForm({ ...form, movement_type: e.target.value })}
+          style={{ padding: 'var(--kh-space-2)' }}
+        >
           {['RECEIPT', 'RETURN', 'ADJUSTMENT', 'DAMAGE', 'TRANSFER'].map((t) => (
             <option key={t} value={t}>
               {t}
             </option>
           ))}
         </select>
-        <input type="number" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: Number(e.target.value) })} required style={{ padding: 'var(--kh-space-2)' }} />
+        <input
+          type="number"
+          aria-label="مقدار"
+          value={form.quantity}
+          onChange={(e) => setForm({ ...form, quantity: Number(e.target.value) })}
+          required
+          style={{ padding: 'var(--kh-space-2)' }}
+        />
         <Button type="submit">ثبت</Button>
       </form>
       {msg ? <p style={{ color: 'var(--kh-text-muted)' }}>{msg}</p> : null}
