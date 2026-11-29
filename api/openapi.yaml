@@ -2264,6 +2264,22 @@ paths:
 
   # ───────────────────────── admin — مجله ─────────────────────────
   /admin/articles:
+    get:
+      operationId: adminListArticles
+      tags: [admin-content]
+      summary: فهرست مقالات (همهٔ وضعیت‌ها)
+      description: |
+        پنل تحریریه باید پیش‌نویس‌ها را هم ببیند؛ فهرست ویترین فقط PUBLISHED را برمی‌گرداند و
+        قابل استفادهٔ مجدد نیست. فیلتر وضعیت در SQL اعمال می‌شود تا شمارش صفحه‌ها درست بماند.
+        مجوز content.article.edit.
+      parameters:
+        - { name: status, in: query, required: false, schema: { type: string, enum: [DRAFT, REVIEW, APPROVED, SCHEDULED, PUBLISHED, ARCHIVED] } }
+        - { name: page, in: query, required: false, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: page_size, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200": { description: پاسخ موفق }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
     post:
       operationId: postAdminArticles
       tags: [admin-content]
@@ -2280,6 +2296,20 @@ paths:
         "201":
           description: مقاله با وضعیت DRAFT
         "400": { $ref: "#/components/responses/BadRequest" }
+
+  /admin/articles/{id}:
+    get:
+      operationId: adminGetArticle
+      tags: [admin-content]
+      summary: جزئیات مقاله با منابع و موضوع‌ها
+      description: مجوز content.article.edit. هر وضعیتی، نه فقط PUBLISHED.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: پاسخ موفق }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /admin/articles/{articleId}:
     patch:
@@ -3310,6 +3340,15 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
 
   /admin/topics:
+    get:
+      operationId: adminListTopics
+      tags: [admin-content]
+      summary: فهرست موضوعات برای پنل
+      description: مجوز content.article.edit.
+      responses:
+        "200": { description: پاسخ موفق }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
     post:
       operationId: postAdminTopics
       tags: [misc]

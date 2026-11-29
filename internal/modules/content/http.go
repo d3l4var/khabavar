@@ -26,6 +26,44 @@ func ListTopicsHandler(svc *Service) http.HandlerFunc {
 	}
 }
 
+// AdminListArticlesHandler serves GET /api/v1/admin/articles.
+//
+// Unlike the storefront list this one is not limited to published articles: an editor has to see
+// drafts. The status filter is applied in SQL, not after the fact, so the page count is honest.
+func AdminListArticlesHandler(svc *Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		page := parsePositiveInt(q.Get("page"), 1)
+		pageSize := parsePositiveInt(q.Get("page_size"), 20)
+		articles, total, err := svc.ListAllArticles(r.Context(), q.Get("status"), page, pageSize)
+		if err != nil {
+			writeContentSvcErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"data": articles, "page": page, "page_size": pageSize, "total": total,
+		})
+	}
+}
+
+// AdminGetArticleHandler serves GET /api/v1/admin/articles/{id}.
+func AdminGetArticleHandler(svc *Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		a, err := svc.GetArticleByID(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeContentSvcErr(w, err)
+			return
+		}
+		if a == nil {
+			writeContentErr(w, http.StatusNotFound, "article_not_found")
+			return
+		}
+		sources, _ := svc.ListArticleSources(r.Context(), a.ID)
+		topics, _ := svc.ListTopicsForArticle(r.Context(), a.ID)
+		writeJSON(w, http.StatusOK, map[string]any{"data": a, "sources": sources, "topics": topics})
+	}
+}
+
 // TopicBySlugHandler serves GET /api/v1/topics/{slug}.
 func TopicBySlugHandler(svc *Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

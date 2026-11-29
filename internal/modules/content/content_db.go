@@ -188,6 +188,31 @@ func (s *DBStore) ListPublishedArticles(ctx context.Context, page, pageSize int)
 	return scanArticles(rows, total)
 }
 
+func (s *DBStore) ListAllArticles(ctx context.Context, status string, page, pageSize int) ([]Article, int, error) {
+	// One query with a nullable filter rather than two branches: an empty status means "all",
+	// and NULLIF makes $1 = '' collapse to NULL so the predicate passes for every row.
+	var total int
+	err := s.pool.QueryRow(ctx,
+		`SELECT count(*) FROM articles WHERE ($1 = '' OR status = $1)`, status).Scan(&total)
+	if err != nil {
+		return nil, 0, err
+	}
+	offset := (page - 1) * pageSize
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, title, slug, COALESCE(summary,''), COALESCE(body,''), COALESCE(language,'fa'),
+		        COALESCE(source_type,''), COALESCE(source_url,''), COALESCE(parent_article_id::text,''),
+		        COALESCE(author_id::text,''), COALESCE(editor_id::text,''), status, published_at,
+		        created_at, updated_at
+		   FROM articles WHERE ($1 = '' OR status = $1)
+		  ORDER BY updated_at DESC LIMIT $2 OFFSET $3`,
+		status, pageSize, offset)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	return scanArticles(rows, total)
+}
+
 func (s *DBStore) ListArticlesByTopic(ctx context.Context, topicID string, page, pageSize int) ([]Article, int, error) {
 	var total int
 	err := s.pool.QueryRow(ctx,

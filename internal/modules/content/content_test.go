@@ -61,6 +61,28 @@ func (m *memStore) findBySlug(slug, excludeID string) (string, bool) {
 	return "", false
 }
 
+func (m *memStore) ListAllArticles(_ context.Context, status string, page, pageSize int) ([]Article, int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	all := make([]Article, 0, len(m.articles))
+	for _, a := range m.articles {
+		if status != "" && a.Status != status {
+			continue
+		}
+		all = append(all, *a)
+	}
+	total := len(all)
+	start := (page - 1) * pageSize
+	if start > total {
+		start = total
+	}
+	end := start + pageSize
+	if end > total {
+		end = total
+	}
+	return all[start:end], total, nil
+}
+
 func (m *memStore) GetTopicBySlug(_ context.Context, slug string) (*Topic, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -763,5 +785,57 @@ func TestGetTopicBySlug(t *testing.T) {
 	}
 	if missing != nil {
 		t.Fatalf("a missing slug must be nil, got %+v", missing)
+	}
+}
+
+// TestListAllArticlesFilter: the editorial list must show drafts, and the status filter must
+// actually filter. A list that silently ignored status would show an editor a page that does not
+// match the filter they picked — the storefront list hard-codes PUBLISHED and cannot be reused.
+func TestListAllArticlesFilter(t *testing.T) {
+	store := newMemStore()
+	svc := NewService(store)
+	ctx := context.Background()
+
+	for _, a := range []Article{
+		{Title: "پیش‌نویس", Slug: "draft-one", Body: "x", Status: "DRAFT"},
+		{Title: "منتشرشده", Slug: "published-one", Body: "x", Status: "PUBLISHED"},
+		{Title: "در بازبینی", Slug: "review-one", Body: "x", Status: "REVIEW"},
+	} {
+		if _, err := svc.CreateArticle(ctx, a); err != nil {
+			t.Fatalf("CreateArticle(%s): %v", a.Slug, err)
+		}
+	}
+
+	all, total, err := svc.ListAllArticles(ctx, "", 1, 20)
+	if err != nil {
+		t.Fatalf("ListAllArticles: %v", err)
+	}
+	if total != 3 || len(all) != 3 {
+		t.Fatalf("no filter must return everything: total=%d len=%d", total, len(all))
+	}
+
+	drafts, n, err := svc.ListAllArticles(ctx, "DRAFT", 1, 20)
+	if err != nil {
+		t.Fatalf("ListAllArticles(DRAFT): %v", err)
+	}
+	if n != 1 || len(drafts) != 1 || drafts[0].Slug != "draft-one" {
+		t.Fatalf("the status filter must narrow: total=%d %+v", n, drafts)
+	}
+
+	page, _, err := svc.ListAllArticles(ctx, "", 2, 2)
+	if err != nil {
+		t.Fatalf("ListAllArticles(page 2): %v", err)
+	}
+	if len(page) != 1 {
+		t.Fatalf("page 2 of 3 at size 2 must have one row, got %d", len(page))
+	}
+
+	// A missing article is a nil, and the handler turns that into 404.
+	missing, err := svc.GetArticleByID(ctx, "00000000-0000-4000-8000-000000000000")
+	if err != nil {
+		t.Fatalf("GetArticleByID: %v", err)
+	}
+	if missing != nil {
+		t.Fatalf("a missing article must be nil, got %+v", missing)
 	}
 }

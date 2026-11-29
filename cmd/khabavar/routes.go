@@ -116,6 +116,9 @@ var adminPermissions = map[string]string{
 	"GET /api/v1/admin/permissions":  "identity.user.manage",
 
 	// ── content / magazine editorial workflow ──
+	"GET /api/v1/admin/topics":                   "content.article.edit",
+	"GET /api/v1/admin/articles":                 "content.article.edit",
+	"GET /api/v1/admin/articles/{id}":            "content.article.edit",
 	"POST /api/v1/admin/topics":                  "content.article.edit",
 	"POST /api/v1/admin/articles":                "content.article.edit",
 	"PATCH /api/v1/admin/articles/{id}":          "content.article.edit",
@@ -427,6 +430,9 @@ func mountRoutes(api *apiMux, s services) {
 	api.public("GET /api/v1/articles/{slug}", content.GetArticleBySlugHandler(s.content))
 	api.public("GET /api/v1/articles/{id}/sources", content.ListArticleSourcesHandler(s.content))
 	api.public("GET /api/v1/articles/{id}/products", content.ListRelationsForArticleHandler(s.content))
+	api.admin("GET /api/v1/admin/articles", content.AdminListArticlesHandler(s.content))
+	api.admin("GET /api/v1/admin/articles/{id}", content.AdminGetArticleHandler(s.content))
+	api.admin("GET /api/v1/admin/topics", content.ListTopicsHandler(s.content))
 	api.admin("POST /api/v1/admin/articles", content.CreateArticleHandler(s.content))
 	api.admin("PATCH /api/v1/admin/articles/{id}", content.UpdateArticleHandler(s.content))
 	api.admin("POST /api/v1/admin/articles/{id}/review", content.ReviewArticleHandler(s.content))

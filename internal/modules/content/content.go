@@ -158,6 +158,7 @@ type Store interface {
 	SearchPublishedArticles(ctx context.Context, q string, page, pageSize int) ([]Article, int, error)
 	ListPublishedArticles(ctx context.Context, page, pageSize int) ([]Article, int, error)
 	ListArticlesByTopic(ctx context.Context, topicID string, page, pageSize int) ([]Article, int, error)
+	ListAllArticles(ctx context.Context, status string, page, pageSize int) ([]Article, int, error)
 	ListTranslations(ctx context.Context, parentArticleID string) ([]Article, error)
 	SetArticleEditor(ctx context.Context, id, editorID string) error
 
@@ -240,6 +241,26 @@ func (s *Service) CreateTopic(ctx context.Context, t Topic) (string, error) {
 		return "", err
 	}
 	return id, nil
+}
+
+// ListAllArticles is the editorial list: every status, optionally one of them.
+//
+// It is separate from ListPublishedArticles on purpose. The storefront list hard-codes
+// status = 'PUBLISHED'; an editor needs to see drafts, and a filter that silently ignored
+// status would show an editor a list that does not match the filter they chose.
+func (s *Service) ListAllArticles(ctx context.Context, status string, page, pageSize int) ([]Article, int, error) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 || pageSize > 100 {
+		pageSize = 20
+	}
+	return s.store.ListAllArticles(ctx, status, page, pageSize)
+}
+
+// GetArticleByID is the editorial detail view: any status, not only published.
+func (s *Service) GetArticleByID(ctx context.Context, id string) (*Article, error) {
+	return s.store.GetArticle(ctx, id)
 }
 
 // GetTopicBySlug resolves a topic by its public slug. The magazine deep-links topics by slug,
