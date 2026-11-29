@@ -839,3 +839,18 @@ func TestListAllArticlesFilter(t *testing.T) {
 		t.Fatalf("a missing article must be nil, got %+v", missing)
 	}
 }
+
+// TestValidArticleStatus: an unknown filter must not read as "no rows". An editor who typed a
+// status that does not exist needs to be told, not shown an empty page.
+func TestValidArticleStatus(t *testing.T) {
+	for _, ok := range []string{"DRAFT", "IN_REVIEW", "APPROVED", "SCHEDULED", "PUBLISHED", "UNPUBLISHED", "ARCHIVED"} {
+		if !validArticleStatus(ok) {
+			t.Errorf("%s is a real status and must be accepted", ok)
+		}
+	}
+	for _, bad := range []string{"REVIEW", "PUBLISHED ", "published", "NONSENSE"} {
+		if validArticleStatus(bad) {
+			t.Errorf("%q is not a status and must be rejected", bad)
+		}
+	}
+}

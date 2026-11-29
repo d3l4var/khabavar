@@ -35,7 +35,15 @@ func AdminListArticlesHandler(svc *Service) http.HandlerFunc {
 		q := r.URL.Query()
 		page := parsePositiveInt(q.Get("page"), 1)
 		pageSize := parsePositiveInt(q.Get("page_size"), 20)
-		articles, total, err := svc.ListAllArticles(r.Context(), q.Get("status"), page, pageSize)
+		if pageSize > 100 {
+			pageSize = 100 // echo the size actually used, not the one requested
+		}
+		status := q.Get("status")
+		if status != "" && !validArticleStatus(status) {
+			writeContentErr(w, http.StatusBadRequest, "unknown_status")
+			return
+		}
+		articles, total, err := svc.ListAllArticles(r.Context(), status, page, pageSize)
 		if err != nil {
 			writeContentSvcErr(w, err)
 			return
@@ -453,4 +461,14 @@ func PublishedArticlesForProductHandler(svc *Service) http.HandlerFunc {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"data": arts})
 	}
+}
+
+// validArticleStatus keeps an unknown filter from reading as "no rows". The set is the editorial
+// workflow from ADR-CONTENT-001; scripts/audit-article-statuses.py keeps the panel in step with it.
+func validArticleStatus(s string) bool {
+	switch s {
+	case "DRAFT", "IN_REVIEW", "APPROVED", "SCHEDULED", "PUBLISHED", "UNPUBLISHED", "ARCHIVED":
+		return true
+	}
+	return false
 }

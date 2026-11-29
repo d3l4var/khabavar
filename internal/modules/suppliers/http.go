@@ -213,6 +213,9 @@ func ListSuppliersHandler(svc *Service) http.HandlerFunc {
 		q := r.URL.Query()
 		page := atoiDefault(q.Get("page"), 1)
 		size := atoiDefault(q.Get("page_size"), 20)
+		if size > 100 {
+			size = 100 // echo the size actually used
+		}
 		items, total, err := svc.ListSuppliers(r.Context(), q.Get("status"), page, size)
 		if err != nil {
 			writeSupErr(w, http.StatusInternalServerError, "could not list suppliers")
