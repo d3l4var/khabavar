@@ -151,7 +151,8 @@ type Store interface {
 type Service struct {
 	store   Store
 	now     func() time.Time
-	auditor AuditRecorder // optional; nil → no audit writes
+	auditor AuditRecorder    // optional; nil → no audit writes
+	health  StockHealthStore // optional; nil → zeros on the dashboard
 }
 
 // AuditRecorder records a sensitive action (IAM §۷). Declaring the interface here keeps

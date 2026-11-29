@@ -620,3 +620,22 @@ export async function adminReceiveReturn(id: string, note = '') {
     body: JSON.stringify({ note }),
   })
 }
+
+// ── reporting ──
+export type DaySales = { date: string; orders: number; revenue: number }
+
+export type Dashboard = {
+  orders: {
+    open: number
+    by_status: Record<string, number>
+    sales_today: number
+    last_7_days: DaySales[]
+  }
+  inventory: { low_stock: number; out_of_stock: number; tracked: number }
+  currency: string
+  generated_at: string
+}
+
+export async function getDashboard() {
+  return adminRequest<{ data: Dashboard }>('/admin/reports/dashboard')
+}

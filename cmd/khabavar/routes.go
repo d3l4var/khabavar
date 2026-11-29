@@ -8,6 +8,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/khabavar/khabavar/internal/modules/inventory"
 	"github.com/khabavar/khabavar/internal/modules/media"
 	"github.com/khabavar/khabavar/internal/modules/pricing"
+	"github.com/khabavar/khabavar/internal/modules/reporting"
 	"github.com/khabavar/khabavar/internal/modules/shared"
 	"github.com/khabavar/khabavar/internal/modules/suppliers"
 	"github.com/khabavar/khabavar/internal/platform/config"
@@ -42,6 +44,7 @@ var adminPermissions = map[string]string{
 	"POST /api/v1/admin/return-requests/{id}/refund":  "order.refund.approve",
 	"GET /api/v1/admin/orders/{orderNumber}/refunds":  "order.view",
 	"GET /api/v1/admin/orders/{id}/reconcile":         "reports.financial.view",
+	"GET /api/v1/admin/reports/dashboard":             "reports.view",
 
 	// ── suppliers (SUPPLIER_OPERATOR) ──
 	"POST /api/v1/admin/suppliers":                           "supplier.manage",
@@ -166,6 +169,38 @@ func newAdminStore(pool *pgxpool.Pool, auditor *audit.Recorder) *identity.AdminS
 	return s
 }
 
+// orderStatsAdapter translates commerce's own stats type into what reporting asked for. The two
+// modules never import each other; this file is the only place that knows both.
+type orderStatsAdapter struct{ svc *commerce.Service }
+
+func (a orderStatsAdapter) OrderStats(ctx context.Context, days int) (reporting.OrderStats, error) {
+	st, err := a.svc.OrderStats(ctx, days)
+	if err != nil {
+		return reporting.OrderStats{}, err
+	}
+	out := reporting.OrderStats{
+		Open:       st.Open,
+		ByStatus:   st.ByStatus,
+		SalesToday: st.SalesToday,
+		Last7Days:  make([]reporting.DaySales, 0, len(st.Last7Days)),
+	}
+	for _, d := range st.Last7Days {
+		out.Last7Days = append(out.Last7Days, reporting.DaySales{Date: d.Date, Orders: d.Orders, Revenue: d.Revenue})
+	}
+	return out, nil
+}
+
+// stockStatsAdapter does the same for inventory.
+type stockStatsAdapter struct{ svc *inventory.Service }
+
+func (a stockStatsAdapter) StockStats(ctx context.Context, low int) (reporting.StockStats, error) {
+	st, err := a.svc.StockHealth(ctx, low)
+	if err != nil {
+		return reporting.StockStats{}, err
+	}
+	return reporting.StockStats{LowStock: st.LowStock, OutOfStock: st.OutOfStock, Tracked: st.Tracked}, nil
+}
+
 func newAPIMux(mux *http.ServeMux, guard func(string, http.Handler) http.Handler, resolve authorization.SubjectResolver) *apiMux {
 	return &apiMux{mux: mux, guard: guard, resolve: resolve, mounted: map[string]string{}}
 }
@@ -236,6 +271,7 @@ type services struct {
 	media           *media.Service
 	content         *content.Service
 	ecosystem       *ecosystem.Service
+	reporting       *reporting.Service
 	customer        identity.CustomerStore
 	identity        *identity.Service
 	adminLoginStore identity.AdminLoginStore
@@ -430,6 +466,7 @@ func mountRoutes(api *apiMux, s services) {
 	// ── admin reads ──
 	api.admin("GET /api/v1/admin/orders", commerce.ListOrdersHandler(s.orderList))
 	api.admin("GET /api/v1/admin/audit-logs", audit.ListHandler(s.auditList))
+	api.admin("GET /api/v1/admin/reports/dashboard", reporting.DashboardHandler(s.reporting))
 	api.admin("GET /api/v1/admin/users", identity.AdminUsersHandler(s.iamAdmin))
 	api.admin("POST /api/v1/admin/users", identity.CreateAdminUserHandler(s.iamAdmin))
 	api.admin("PATCH /api/v1/admin/users/{id}", identity.UpdateAdminUserHandler(s.iamAdmin))

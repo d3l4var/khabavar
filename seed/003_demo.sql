@@ -133,3 +133,26 @@ SELECT p.id, c.id
     OR (p.slug = 'matras-rafahat'    AND c.slug = 'mattresses')
     OR (p.slug = 'chiragh-motaleh'   AND c.slug = 'sleep-accessories')
 ON CONFLICT DO NOTHING;
+
+-- ── demo orders and stock, so the dashboard has numbers to show ───────────────
+-- A dashboard with every counter at zero is indistinguishable from a broken one. These rows give
+-- the panel something real to display: orders across the last week with different statuses, and
+-- stock levels that put one variant below the low-water mark.
+INSERT INTO orders (order_number, guest_phone, status, subtotal, grand_total, paid_total, shipping_address_snapshot, created_at)
+VALUES
+  ('KH-1405-000001', '09120000001', 'CLOSED',           1850000, 1850000, 1850000, '{"city":"تهران"}', now() - interval '6 days'),
+  ('KH-1405-000002', '09120000002', 'SHIPPED',          4200000, 4200000, 4200000, '{"city":"تهران"}', now() - interval '4 days'),
+  ('KH-1405-000003', '09120000003', 'IN_FULFILLMENT',        650000,  650000,  650000, '{"city":"کرج"}',   now() - interval '2 days'),
+  ('KH-1405-000004', '09120000004', 'PENDING_PAYMENT',  1850000, 1850000,       0, '{"city":"اصفهان"}', now() - interval '1 day'),
+  ('KH-1405-000005', '09120000005', 'PAID',             1850000, 1850000, 1850000, '{"city":"شیراز"}',  now())
+ON CONFLICT (order_number) DO NOTHING;
+
+-- Stock: one variant healthy, one low, one out — so the panel's three states are all visible.
+INSERT INTO stock_balances (warehouse_id, variant_id, on_hand_quantity, reserved_quantity)
+SELECT w.id, v.id,
+       CASE v.sku WHEN 'SKU-BALISH-1' THEN 12 WHEN 'SKU-MATRAS-1' THEN 3 ELSE 0 END,
+       CASE v.sku WHEN 'SKU-MATRAS-1' THEN 3 ELSE 0 END
+  FROM warehouses w, product_variants v
+ WHERE w.warehouse_code = 'WH-TEHRAN'
+   AND v.sku IN ('SKU-BALISH-1', 'SKU-MATRAS-1', 'SKU-CHERAGH-1')
+ON CONFLICT (warehouse_id, variant_id) DO NOTHING;

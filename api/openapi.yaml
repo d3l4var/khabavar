@@ -2365,6 +2365,55 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
 
   # ───────────────────────── admin — سیستم ─────────────────────────
+  /admin/reports/dashboard:
+    get:
+      operationId: getAdminDashboard
+      tags: [admin-system]
+      summary: داشبورد پنل — فروش، سفارش‌های باز، سلامت موجودی
+      description: |
+        اعداد سطح فروشگاه برای صفحهٔ نخست پنل. درآمد از `paid_total` محاسبه می‌شود، نه
+        `grand_total`: سفارشی که ثبت شده و پرداخت نشده درآمد نیست. سری روزانه به وقت تهران
+        گروه‌بندی می‌شود و روزهای بدون سفارش هم در آن می‌آیند — شکاف در نمودار «داده نداریم»
+        خوانده می‌شود، در حالی که واقعیت «فروش نداشتیم» است.
+        موجودی بر اساس `on_hand - reserved` سنجیده می‌شود؛ کالایی که رزرو شده قابل فروش نیست.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: اعداد داشبورد
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      orders:
+                        type: object
+                        properties:
+                          open: { type: integer }
+                          by_status: { type: object, additionalProperties: { type: integer } }
+                          sales_today: { type: integer, format: int64, description: IRR }
+                          last_7_days:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                date: { type: string, example: "2026-11-29" }
+                                orders: { type: integer }
+                                revenue: { type: integer, format: int64, description: IRR }
+                      inventory:
+                        type: object
+                        properties:
+                          low_stock: { type: integer }
+                          out_of_stock: { type: integer }
+                          tracked: { type: integer }
+                      currency: { type: string, example: IRR }
+                      generated_at: { type: string, format: date-time }
+        "401": { description: بدون توکن }
+        "403": { description: بدون مجوز reports.view }
+
   /admin/audit-logs:
     get:
       operationId: getAdminAuditLogs

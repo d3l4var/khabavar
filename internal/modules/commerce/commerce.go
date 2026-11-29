@@ -346,6 +346,7 @@ type Service struct {
 	refunds  RefundStore         // optional; wired via SetRefundStore (nil → refund methods error)
 	attempts PaymentAttemptStore // optional; wired via SetAttemptStore (nil → no attempt rows)
 	auditor  AuditRecorder       // optional; wired via SetAuditor (nil → no audit writes)
+	stats    StatsStore          // optional; wired via SetStatsStore (nil → zeros)
 	provider string              // payment provider stamped on attempts (default mock)
 	gateway  PaymentGateway      // nil means no adapter: intents are created but nobody is sent to pay
 	logger   *slog.Logger        // optional; wired via SetLogger (nil → no diagnostics)

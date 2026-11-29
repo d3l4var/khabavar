@@ -28,6 +28,7 @@ import (
 	"github.com/khabavar/khabavar/internal/modules/media"
 	"github.com/khabavar/khabavar/internal/modules/notifications"
 	"github.com/khabavar/khabavar/internal/modules/pricing"
+	"github.com/khabavar/khabavar/internal/modules/reporting"
 	"github.com/khabavar/khabavar/internal/modules/suppliers"
 	"github.com/khabavar/khabavar/internal/modules/worker"
 	"github.com/khabavar/khabavar/internal/platform/config"
@@ -183,6 +184,12 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger, pool *d
 	fulSvc := fulfillment.NewService(fulfillment.NewDBStore(pool.Pool))
 	fulSvc.SetAuditor(auditor)
 
+	// The dashboard reads two modules without owning either table: each module answers for its
+	// own data through a narrow interface, and the adapters below translate.
+	comSvc.SetStatsStore(commerce.NewDBStore(pool.Pool))
+	invSvc.SetStockHealthStore(inventory.NewDBStore(pool.Pool))
+	reportingSvc := reporting.NewService(orderStatsAdapter{comSvc}, stockStatsAdapter{invSvc}, 5)
+
 	svcs := services{
 		catalog:         catSvc,
 		pricing:         pricingSvc,
@@ -193,6 +200,7 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger, pool *d
 		media:           mediaSvc,
 		content:         contentSvc,
 		ecosystem:       ecosystem.NewService(catalogSearch{catSvc}, articleSearch{contentSvc}),
+		reporting:       reportingSvc,
 		customer:        identity.NewDBCustomerStore(pool.Pool),
 		cfg:             cfg,
 		identity:        apiIdentitySvc,

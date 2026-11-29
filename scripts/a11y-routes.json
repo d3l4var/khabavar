@@ -3,30 +3,83 @@
   "apps": {
     "main": {
       "dist": "web/main/dist",
-      "routes": ["/", "/#/shop", "/#/magazine", "/#/search"]
+      "routes": [
+        "/",
+        "/#/shop",
+        "/#/magazine",
+        "/#/search"
+      ]
     },
     "shop": {
       "dist": "web/shop/dist",
-      "routes": ["/", "/#/cart", "/#/checkout"]
+      "routes": [
+        "/",
+        "/#/cart",
+        "/#/checkout"
+      ]
     },
     "admin": {
       "dist": "web/admin/dist",
-      "routes": ["/", "/#/orders", "/#/products", "/#/stock", "/#/returns", "/#/audit", "/#/roles"]
+      "routes": [
+        "/",
+        "/#/dashboard",
+        "/#/orders",
+        "/#/products",
+        "/#/stock",
+        "/#/returns",
+        "/#/audit",
+        "/#/roles"
+      ]
     },
     "magazine": {
       "dist": "web/magazine/dist",
-      "routes": ["/", "/#/topics"]
+      "routes": [
+        "/",
+        "/#/topics"
+      ]
     }
   },
   "_dynamic_comment": "Routes that need a real id/slug from the database. They are audited separately once the seed provides the values, because a 404 page passes axe and proves nothing.",
   "dynamic": {
-    "main": [["/#/product/{productId}", "product"], ["/#/article/{slug}", "article"]],
-    "shop": [
-      ["/#/product/{productId}", "product"],
-      ["/#/category/{categorySlug}", "category"],
-      ["/#/order/{orderNumber}", "order"]
+    "main": [
+      [
+        "/#/product/{productId}",
+        "product"
+      ],
+      [
+        "/#/article/{slug}",
+        "article"
+      ]
     ],
-    "admin": [["/#/product/{productId}", "product"]],
-    "magazine": [["/#/topic/{topicSlug}", "topic"], ["/#/article/{articleSlug}", "article"]]
+    "shop": [
+      [
+        "/#/product/{productId}",
+        "product"
+      ],
+      [
+        "/#/category/{categorySlug}",
+        "category"
+      ],
+      [
+        "/#/order/{orderNumber}",
+        "order"
+      ]
+    ],
+    "admin": [
+      [
+        "/#/product/{productId}",
+        "product"
+      ]
+    ],
+    "magazine": [
+      [
+        "/#/topic/{topicSlug}",
+        "topic"
+      ],
+      [
+        "/#/article/{articleSlug}",
+        "article"
+      ]
+    ]
   }
 }

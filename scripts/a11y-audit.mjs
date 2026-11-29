@@ -106,6 +106,17 @@ for (const path of paths) {
   await send('Page.navigate', { url: base + path }, sessionId)
   await sleep(2500) // let the SPA render and fetch
 
+  // A signed-in page audited while signed out tests the error block, not the page. When a token is
+  // supplied, seed it and reload so axe sees what an operator sees.
+  const token = process.env.KH_A11Y_TOKEN
+  if (token) {
+    await send('Runtime.evaluate', {
+      expression: `sessionStorage.setItem('kh.admin.token', ${JSON.stringify(token)}); 1`,
+    }, sessionId)
+    await send('Page.reload', {}, sessionId)
+    await sleep(4500)
+  }
+
   await send('Runtime.evaluate', {
     expression: `new Promise((res, rej) => { const s = document.createElement('script');
       s.src = '/axe.min.js'; s.onload = res; s.onerror = () => rej(new Error('axe load'));
