@@ -20,20 +20,15 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ADR_DIR = os.path.join(ROOT, "docs", "adr")
 
 # Cited from Go before this gate existed. Write the ADR, then delete the line.
-KNOWN_DEBT = {
-    "ADR-ARCH-00",
-    "ADR-ARCH-007",
-    "ADR-ARCH-008",
-    "ADR-ARCH-010",
-    "ADR-ARCH-011",
-    "ADR-COM-001",
-    "ADR-CONTENT-001",
-    "ADR-DATA-001",
-    "ADR-DB-002",
-    "ADR-IAM-00",
-}
+# Empty as of 2026-11-29: every ADR cited from Go now has a file. The set stays so that a future
+# migration can record debt deliberately instead of weakening the gate for everyone.
+KNOWN_DEBT = set()
 
 PATTERN = re.compile(r"ADR-[A-Z]+-[0-9]+")
+
+# ADR ids are identifiers: ASCII digits only. A Persian numeral inside an id is invisible to grep
+# and splits one id into two.
+NON_ASCII_ID = re.compile(r"ADR-[A-Z]+-[0-9\u06F0-\u06F9]+")
 
 
 def written():
@@ -73,10 +68,29 @@ def main():
             continue
         new_breaks.append(adr)
 
+    mixed = []
+    for path in glob.glob(os.path.join(ROOT, "**", "*.go"), recursive=True):
+        try:
+            text = open(path, encoding="utf-8").read()
+        except OSError:
+            continue
+        for m in NON_ASCII_ID.finditer(text):
+            if any("\u06F0" <= c <= "\u06F9" for c in m.group(0)):
+                mixed.append((os.path.relpath(path, ROOT), m.group(0)))
+
     print(f"  ADR files written:        {len(have)}")
     print(f"  ADRs cited from Go:       {len(cited)}")
     print(f"  cited and written:        {len([a for a in cited if a in have])}")
     print(f"  cited, known debt:        {len([a for a in cited if a in KNOWN_DEBT and a not in have])}")
+
+    if mixed:
+        print()
+        print("ADR IDS WITH A NON-ASCII DIGIT (unsearchable — use ASCII digits):")
+        for path, adr in mixed:
+            print(f"  {adr}  ← {path}")
+        print()
+        print(f"ADR GATE: {len(mixed)} id(s) cannot be grepped")
+        return 1 if fail else 0
 
     if new_breaks:
         print()

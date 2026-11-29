@@ -56,7 +56,7 @@ func (r *Recorder) Record(ctx context.Context, actorType, actorID, action, entit
 
 // OutboxPublisher publishes domain_events rows (ADR-ARCH-007). Pass the caller's
 // pgx.Tx as db so the event commits atomically with the state change (e.g. payment
-// confirmation + OrderConfirmed in one tx — Commerce §۱۰, ADR-ARCH-00۷).
+// confirmation + OrderConfirmed in one tx — Commerce §۱۰, ADR-ARCH-007).
 type OutboxPublisher struct{}
 
 // NewOutboxPublisher builds an OutboxPublisher (stateless; db passed per call).

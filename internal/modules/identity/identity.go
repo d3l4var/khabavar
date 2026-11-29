@@ -170,7 +170,7 @@ func (s *Service) OTPVerify(ctx context.Context, phone, purpose, submittedCode s
 }
 
 // IssueSession creates a per-service session for the given customer and returns
-// the raw access token (returned once; only token_hash is stored — ADR-IAM-00۴).
+// the raw access token (returned once; only token_hash is stored — ADR-IAM-004).
 // IssueAdminSession issues a session bound to admin_user_id (panel login).
 func (s *Service) IssueAdminSession(ctx context.Context, adminUserID, serviceCode, ip, ua string) (string, error) {
 	token, err := randomToken()

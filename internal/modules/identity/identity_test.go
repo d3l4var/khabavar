@@ -184,7 +184,7 @@ func TestIssueSession(t *testing.T) {
 		t.Fatalf("expected 1 session stored, got %d", len(store.sessions))
 	}
 	if store.sessions[0].TokenHash == token {
-		t.Fatal("stored hash must differ from raw token (ADR-IAM-00۴)")
+		t.Fatal("stored hash must differ from raw token (ADR-IAM-004)")
 	}
 }
 
