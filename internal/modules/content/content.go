@@ -26,6 +26,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/khabavar/khabavar/internal/modules/shared"
 )
 
 // Status / type enums (mirrors CHECK constraints in 000008_content.up.sql).
@@ -177,9 +179,10 @@ type Store interface {
 
 // Service is the content module boundary (SAD §۴.۲).
 type Service struct {
-	store  Store
-	search ArticleSearchStore // optional; nil → bounded in-memory scan (tests only)
-	now    func() time.Time
+	auditor AuditRecorder // optional; wired via SetAuditor (nil → no audit writes)
+	store   Store
+	search  ArticleSearchStore // optional; nil → bounded in-memory scan (tests only)
+	now     func() time.Time
 }
 
 // NewService wires the store. now is injected for deterministic tests.
@@ -188,6 +191,26 @@ func NewService(store Store) *Service {
 }
 
 // SetNow injects a clock (tests only).
+// AuditRecorder records sensitive actions (IAM §۷). Wired via SetAuditor; nil is a no-op.
+type AuditRecorder interface {
+	Record(ctx context.Context, actorKind, actorID, action, resourceType, resourceID string, oldV, newV any, summary string) error
+}
+
+// SetAuditor wires the audit recorder (nil = no audit writes).
+func (s *Service) SetAuditor(a AuditRecorder) { s.auditor = a }
+
+// audit records an editorial action. A nil auditor is a no-op; a real failure is returned so the
+// caller never reports success without a trail.
+func (s *Service) audit(ctx context.Context, action, entityID string, oldV, newV any) error {
+	if s.auditor == nil {
+		return nil
+	}
+	if err := s.auditor.Record(ctx, "ADMIN", shared.ActorID(ctx), action, "article", entityID, oldV, newV, ""); err != nil {
+		return fmt.Errorf("audit %s: %w", action, err)
+	}
+	return nil
+}
+
 func (s *Service) SetNow(f func() time.Time) {
 	if f != nil {
 		s.now = f
@@ -208,7 +231,14 @@ func (s *Service) CreateTopic(ctx context.Context, t Topic) (string, error) {
 	if t.Status == "" {
 		t.Status = TopicActive
 	}
-	return s.store.CreateTopic(ctx, t)
+	id, err := s.store.CreateTopic(ctx, t)
+	if err != nil {
+		return "", err
+	}
+	if err := s.audit(ctx, "topic.create", id, nil, t); err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 // ListTopics returns the full topic list (the frontend builds the tree).
@@ -254,7 +284,14 @@ func (s *Service) CreateArticle(ctx context.Context, a Article) (string, error) 
 	if a.Status == "" {
 		a.Status = StatusDraft
 	}
-	return s.store.CreateArticle(ctx, a)
+	id, err := s.store.CreateArticle(ctx, a)
+	if err != nil {
+		return "", err
+	}
+	if err := s.audit(ctx, "article.create", id, nil, map[string]any{"slug": a.Slug, "status": a.Status}); err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 func validArticleSourceType(t string) bool {
@@ -375,7 +412,10 @@ func (s *Service) transition(ctx context.Context, id, to string, allowedFrom []s
 	if !statusInList(to, allowedTransitions[a.Status]) {
 		return fmt.Errorf("%w: %s → %s is not in the state machine", ErrInvalidStatus, a.Status, to)
 	}
-	return s.store.UpdateArticleStatus(ctx, id, to, nil, s.now())
+	if err := s.store.UpdateArticleStatus(ctx, id, to, nil, s.now()); err != nil {
+		return err
+	}
+	return s.audit(ctx, "article.status", id, a.Status, to)
 }
 
 // transitionWithPublish is like transition but sets published_at (for PUBLISHED).
@@ -390,7 +430,10 @@ func (s *Service) transitionWithPublish(ctx context.Context, id, to string, allo
 	if !statusInList(a.Status, allowedFrom) {
 		return fmt.Errorf("%w: %s → %s", ErrInvalidStatus, a.Status, to)
 	}
-	return s.store.UpdateArticleStatus(ctx, id, to, publishedAt, s.now())
+	if err := s.store.UpdateArticleStatus(ctx, id, to, publishedAt, s.now()); err != nil {
+		return err
+	}
+	return s.audit(ctx, "article.status", id, a.Status, to)
 }
 
 func statusInList(s string, list []string) bool {
@@ -449,7 +492,14 @@ func (s *Service) AddArticleSource(ctx context.Context, src ArticleSource) (stri
 	if src.Citation == "" {
 		return "", errors.New("content: citation required")
 	}
-	return s.store.AddArticleSource(ctx, src)
+	id, err := s.store.AddArticleSource(ctx, src)
+	if err != nil {
+		return "", err
+	}
+	if err := s.audit(ctx, "article.source.add", src.ArticleID, nil, map[string]any{"source_id": id}); err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 func validCitationType(t string) bool {
@@ -485,7 +535,10 @@ func (s *Service) LinkTopic(ctx context.Context, articleID, topicID string) erro
 	if topicID == "" {
 		return ErrTopicNotFound
 	}
-	return s.store.LinkArticleTopic(ctx, articleID, topicID)
+	if err := s.store.LinkArticleTopic(ctx, articleID, topicID); err != nil {
+		return err
+	}
+	return s.audit(ctx, "article.topic.link", articleID, nil, map[string]any{"topic_id": topicID})
 }
 
 // ListTopicsForArticle returns the topics an article belongs to.
@@ -510,7 +563,14 @@ func (s *Service) AddProductRelation(ctx context.Context, rel ProductArticleRela
 	if rel.RelationReason == "" {
 		return "", ErrRelationReasonReq
 	}
-	return s.store.AddProductArticleRelation(ctx, rel)
+	id, err := s.store.AddProductArticleRelation(ctx, rel)
+	if err != nil {
+		return "", err
+	}
+	if err := s.audit(ctx, "article.product.link", rel.ArticleID, nil, map[string]any{"relation_id": id, "product_id": rel.ProductID}); err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 func validRelationType(t string) bool {
@@ -581,6 +641,9 @@ func (s *Service) UpdateArticle(ctx context.Context, id string, patch ArticlePat
 		return nil, ErrBodyRequired
 	}
 	if err := s.store.UpdateArticle(ctx, *a); err != nil {
+		return nil, err
+	}
+	if err := s.audit(ctx, "article.update", a.ID, nil, map[string]any{"slug": a.Slug, "status": a.Status}); err != nil {
 		return nil, err
 	}
 	return a, nil

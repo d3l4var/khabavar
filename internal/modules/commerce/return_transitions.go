@@ -7,6 +7,8 @@ import (
 	"strconv"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/khabavar/khabavar/internal/modules/shared"
 )
 
 // A return claim has five states. Creation lands in REQUESTED; everything after that is a
@@ -96,7 +98,14 @@ func (s *Service) DecideReturn(ctx context.Context, id string, approve bool, not
 	if err != nil {
 		return nil, err
 	}
-	return st.TransitionReturn(ctx, id, ReturnRequested, to, note)
+	out, err := st.TransitionReturn(ctx, id, ReturnRequested, to, note)
+	if err != nil {
+		return nil, err
+	}
+	if aerr := s.auditReturn(ctx, "return.decide", id, map[string]any{"to": to, "note": note}); aerr != nil {
+		return nil, aerr
+	}
+	return out, nil
 }
 
 // ReceiveReturn records that the goods came back (APPROVED → RECEIVED). It does not move
@@ -106,7 +115,14 @@ func (s *Service) ReceiveReturn(ctx context.Context, id, note string) (*ReturnRe
 	if err != nil {
 		return nil, err
 	}
-	return st.TransitionReturn(ctx, id, ReturnApproved, ReturnReceived, note)
+	out, err := st.TransitionReturn(ctx, id, ReturnApproved, ReturnReceived, note)
+	if err != nil {
+		return nil, err
+	}
+	if aerr := s.auditReturn(ctx, "return.receive", id, map[string]any{"note": note}); aerr != nil {
+		return nil, aerr
+	}
+	return out, nil
 }
 
 // returnTransitioner is the store surface the return flow needs. DBStore implements it; the
@@ -115,6 +131,18 @@ func (s *Service) ReceiveReturn(ctx context.Context, id, note string) (*ReturnRe
 type returnTransitioner interface {
 	TransitionReturn(ctx context.Context, id, from, to, note string) (*ReturnRequest, error)
 	GetReturnRequest(ctx context.Context, id string) (*ReturnRequest, error)
+}
+
+// auditReturn records a return-flow action. A nil auditor is a no-op; a real failure is returned
+// so the caller never reports success without a trail.
+func (s *Service) auditReturn(ctx context.Context, action, entityID string, payload any) error {
+	if s.auditor == nil {
+		return nil
+	}
+	if err := s.auditor.Record(ctx, "ADMIN", shared.ActorID(ctx), action, "return_request", entityID, nil, payload, ""); err != nil {
+		return fmt.Errorf("audit %s: %w", action, err)
+	}
+	return nil
 }
 
 func (s *Service) returnStore() (returnTransitioner, error) {
@@ -210,6 +238,9 @@ func (s *Service) RefundReturn(ctx context.Context, id string, amount int64, rea
 	out, err := st.TransitionReturn(ctx, id, ReturnReceived, ReturnRefunded, refundID)
 	if err != nil {
 		return nil, fmt.Errorf("refund %s was issued but the claim could not be closed: %w", refundID, err)
+	}
+	if aerr := s.auditReturn(ctx, "return.refund", id, map[string]any{"refund_id": refundID, "amount": amount}); aerr != nil {
+		return nil, aerr
 	}
 	return out, nil
 }

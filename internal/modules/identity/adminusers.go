@@ -4,12 +4,35 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/bcrypt"
+
+	"github.com/khabavar/khabavar/internal/modules/shared"
 )
+
+// AuditRecorder records sensitive actions (IAM §۷). Wired via SetAuditor; nil is a no-op.
+type AuditRecorder interface {
+	Record(ctx context.Context, actorKind, actorID, action, resourceType, resourceID string, oldV, newV any, summary string) error
+}
+
+// SetAuditor wires the audit recorder (nil = no audit writes).
+func (s *AdminStore) SetAuditor(a AuditRecorder) { s.auditor = a }
+
+// audit records a staff-account action. A nil auditor is a no-op; a real failure is returned so
+// the caller never reports success without a trail.
+func (s *AdminStore) audit(ctx context.Context, action, entityID string, oldV, newV any) error {
+	if s.auditor == nil {
+		return nil
+	}
+	if err := s.auditor.Record(ctx, "ADMIN", shared.ActorID(ctx), action, "admin_user", entityID, oldV, newV, ""); err != nil {
+		return fmt.Errorf("audit %s: %w", action, err)
+	}
+	return nil
+}
 
 // Staff account statuses (mirrors the admin_users.status CHECK).
 const (
@@ -55,6 +78,9 @@ func (s *AdminStore) CreateAdminUser(ctx context.Context, email, fullName, passw
 	if err := tx.Commit(ctx); err != nil {
 		return "", err
 	}
+	if aerr := s.audit(ctx, "admin_user.create", id, nil, map[string]any{"email": email, "roles": roleCodes}); aerr != nil {
+		return "", aerr
+	}
 	return id, nil
 }
 
@@ -88,7 +114,10 @@ func (s *AdminStore) UpdateAdminUser(ctx context.Context, id, fullName, status s
 			return err
 		}
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	return s.audit(ctx, "admin_user.update", id, nil, map[string]any{"full_name": fullName, "status": status})
 }
 
 // assignRoles resolves role codes to ids and links them. An unknown code fails the whole

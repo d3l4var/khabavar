@@ -28,6 +28,8 @@ import (
 	"fmt"
 	"io"
 	"time"
+
+	"github.com/khabavar/khabavar/internal/modules/shared"
 )
 
 // MediaType enums (mirrors CHECK constraint in 000002_catalog.up.sql).
@@ -85,6 +87,27 @@ type Service struct {
 	store   Store
 	storage StorageAdapter
 	now     func() time.Time
+	auditor AuditRecorder // optional; wired via SetAuditor (nil → no audit writes)
+}
+
+// AuditRecorder records sensitive actions (IAM §۷). Wired via SetAuditor; nil is a no-op.
+type AuditRecorder interface {
+	Record(ctx context.Context, actorKind, actorID, action, resourceType, resourceID string, oldV, newV any, summary string) error
+}
+
+// SetAuditor wires the audit recorder (nil = no audit writes).
+func (s *Service) SetAuditor(a AuditRecorder) { s.auditor = a }
+
+// audit records a media action. A nil auditor is a no-op; a real failure is returned so the
+// caller never reports success without a trail.
+func (s *Service) audit(ctx context.Context, action, entityID string, oldV, newV any) error {
+	if s.auditor == nil {
+		return nil
+	}
+	if err := s.auditor.Record(ctx, "ADMIN", shared.ActorID(ctx), action, "media", entityID, oldV, newV, ""); err != nil {
+		return fmt.Errorf("audit %s: %w", action, err)
+	}
+	return nil
 }
 
 // NewService wires the store and storage adapter. now is injected for tests.
@@ -139,6 +162,9 @@ func (s *Service) Upload(ctx context.Context, mediaType, filename, altText strin
 		_ = s.storage.Delete(ctx, key)
 		return nil, fmt.Errorf("create asset row: %w", err)
 	}
+	if aerr := s.audit(ctx, "media.upload", id, nil, map[string]any{"media_type": mediaType, "filename": filename}); aerr != nil {
+		return nil, aerr
+	}
 	return &Asset{
 		ID: id, MediaType: mediaType, StorageKey: key, AltText: altText,
 		CreatedAt: s.now(),
@@ -192,7 +218,7 @@ func (s *Service) Delete(ctx context.Context, id string) error {
 	if err := s.store.DeleteAsset(ctx, id); err != nil {
 		return fmt.Errorf("delete asset row: %w", err)
 	}
-	return nil
+	return s.audit(ctx, "media.delete", id, map[string]any{"storage_key": a.StorageKey}, nil)
 }
 
 // randomUUID generates a 16-byte hex UUID (no external dependency). This is a

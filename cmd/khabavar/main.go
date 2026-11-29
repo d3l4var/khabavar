@@ -158,6 +158,7 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger, pool *d
 	catSvc.SetAuditor(auditor)
 	contentSvc := content.NewService(content.NewDBStore(pool.Pool))
 	contentSvc.SetSearchStore(content.NewDBStore(pool.Pool))
+	contentSvc.SetAuditor(auditor)
 
 	comSvc := commerce.NewService(commerce.NewDBStore(pool.Pool), commerce.NewDBEventEnqueuer(pool.Pool))
 	comSvc.SetRefundStore(commerce.NewDBStore(pool.Pool))
@@ -168,6 +169,7 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger, pool *d
 	comSvc.SetAuditor(auditor)
 
 	mediaSvc := media.NewService(media.NewDBStore(pool.Pool), mediaStorage(cfg))
+	mediaSvc.SetAuditor(auditor)
 
 	pricingSvc := pricing.NewService(pricing.NewDBStore(pool.Pool))
 	pricingSvc.SetAuditor(auditor)
@@ -201,7 +203,7 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger, pool *d
 		catList:         catalog.NewAdminListStore(pool.Pool),
 		idem:            commerce.NewDBStore(pool.Pool),
 		invAdmin:        inventory.NewAdminStore(pool.Pool),
-		iamAdmin:        identity.NewAdminStore(pool.Pool),
+		iamAdmin:        newAdminStore(pool.Pool, auditor),
 		auditList:       audit.NewListStore(pool.Pool),
 		orderList:       commerce.NewOrderListStore(pool.Pool),
 	}

@@ -54,7 +54,14 @@ func (s *Service) RecordMovement(ctx context.Context, mv Movement) (string, erro
 	if err := s.store.AdjustOnHand(ctx, mv.WarehouseID, mv.VariantID, mv.Quantity, now); err != nil {
 		return "", err
 	}
-	return s.store.RecordMovement(ctx, mv)
+	id, err := s.store.RecordMovement(ctx, mv)
+	if err != nil {
+		return "", err
+	}
+	if err := s.auditInv(ctx, "stock.movement", "variant", mv.VariantID, nil, map[string]any{"movement_id": id, "type": mv.MovementType, "qty": mv.Quantity}); err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 // ── panel read views ───────────────────────────────────────────────────────────

@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -295,6 +296,17 @@ func CreateVariantHandler(svc *Service) http.HandlerFunc {
 
 // audit records a sensitive catalogue action (IAM §۷). A nil recorder is a no-op. The error
 // is returned rather than swallowed: a catalogue change with no trail must be visible.
+// auditCtx is the context-shaped sibling of audit, for service methods that have no request.
+func (s *Service) auditCtx(ctx context.Context, action, entityID string, oldV, newV any) error {
+	if s.auditor == nil {
+		return nil
+	}
+	if err := s.auditor.Record(ctx, "ADMIN", shared.ActorID(ctx), action, "product", entityID, oldV, newV, ""); err != nil {
+		return fmt.Errorf("audit %s: %w", action, err)
+	}
+	return nil
+}
+
 func (s *Service) audit(r *http.Request, action, entityID string, oldV, newV any) error {
 	if s.auditor == nil {
 		return nil

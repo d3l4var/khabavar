@@ -142,6 +142,9 @@ jobs:
       - name: path params (route vs handler)
         run: python3 scripts/audit-pathparams.py --fail
 
+      - name: Admin write routes must leave an audit trail (IAM §۷)
+        run: python3 scripts/audit-admin-audit.py --fail
+
       - name: nginx routing (deployment config vs role tables)
         run: python3 scripts/audit-nginx.py --fail
 

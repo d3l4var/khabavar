@@ -36,8 +36,13 @@ func TestSupplierAudit(t *testing.T) {
 	if err := svc.UpdateSupplierStatus(ctx, id, SupplierProbation); err != nil {
 		t.Fatalf("UpdateSupplierStatus: %v", err)
 	}
-	if len(aud.actions) != 1 || aud.actions[0] != "supplier.status" {
-		t.Fatalf("audit = %v, want supplier.status", aud.actions)
+	// Creation is audited too, so the assertion is that the status change is present — not
+	// that it is the only row. Pinning the exact slice made a correct new row look like a bug.
+	if !containsAction(aud.actions, "supplier.status") {
+		t.Fatalf("audit = %v, want supplier.status among them", aud.actions)
+	}
+	if !containsAction(aud.actions, "supplier.create") {
+		t.Fatalf("audit = %v, want supplier.create among them", aud.actions)
 	}
 
 	// An invalid transition must not be audited.
@@ -54,4 +59,14 @@ func TestSupplierAudit(t *testing.T) {
 	if err := svc.UpdateSupplierStatus(ctx, id, SupplierActive); err == nil {
 		t.Fatal("an audit failure must be returned")
 	}
+}
+
+// containsAction reports whether action was recorded.
+func containsAction(actions []string, action string) bool {
+	for _, a := range actions {
+		if a == action {
+			return true
+		}
+	}
+	return false
 }

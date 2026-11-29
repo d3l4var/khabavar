@@ -24,6 +24,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/khabavar/khabavar/internal/modules/shared"
 )
 
 // Status / type enums (mirrors CHECK constraints in 000004_inventory.up.sql).
@@ -161,6 +163,18 @@ type AuditRecorder interface {
 // SetAuditor wires the audit recorder (nil = no audit writes).
 func (s *Service) SetAuditor(a AuditRecorder) { s.auditor = a }
 
+// auditInv records an inventory action. A nil auditor is a no-op; a real failure is returned so
+// the caller never reports success without a trail.
+func (s *Service) auditInv(ctx context.Context, action, resourceType, entityID string, oldV, newV any) error {
+	if s.auditor == nil {
+		return nil
+	}
+	if err := s.auditor.Record(ctx, "ADMIN", shared.ActorID(ctx), action, resourceType, entityID, oldV, newV, ""); err != nil {
+		return fmt.Errorf("audit %s: %w", action, err)
+	}
+	return nil
+}
+
 // NewService wires the store. now is injected for deterministic tests.
 func NewService(store Store) *Service {
 	return &Service{store: store, now: time.Now}
@@ -191,7 +205,14 @@ func (s *Service) CreateWarehouse(ctx context.Context, w Warehouse) (string, err
 	if existing != nil {
 		return "", ErrDuplicateWarehouseCode
 	}
-	return s.store.CreateWarehouse(ctx, w)
+	id, err := s.store.CreateWarehouse(ctx, w)
+	if err != nil {
+		return "", err
+	}
+	if err := s.auditInv(ctx, "warehouse.create", "warehouse", id, nil, map[string]any{"name": w.Name}); err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 // GetStockBalance returns the on-hand/reserved state for a variant in a warehouse.
@@ -244,7 +265,8 @@ func (s *Service) ReceiveStock(ctx context.Context, warehouseID, variantID strin
 	if err != nil {
 		return err
 	}
-	return nil
+	return s.auditInv(ctx, "stock.receive", "variant", variantID, nil,
+		map[string]any{"warehouse_id": warehouseID, "qty": qty, "reference_type": referenceType, "reference_id": referenceID})
 }
 
 // AdjustStock records a manual adjustment: applies delta (any sign) to on_hand
@@ -339,7 +361,14 @@ func (s *Service) ReserveForOrder(ctx context.Context, r Reservation) (string, e
 	// Supplier-sourced reservation → no live stock to reserve (the supplier's
 	// availability is tracked in suppliers.supplier_variants.available_quantity,
 	// a different module's table). We only record the reservation row here.
-	return s.store.CreateReservation(ctx, r)
+	id, err := s.store.CreateReservation(ctx, r)
+	if err != nil {
+		return "", err
+	}
+	if err := s.auditInv(ctx, "inventory.reserve", "reservation", id, nil, map[string]any{"variant_id": r.VariantID, "qty": r.Quantity}); err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 // ReleaseReservation marks a reservation as RELEASED and releases the reserved
@@ -377,7 +406,7 @@ func (s *Service) ReleaseReservation(ctx context.Context, id string) error {
 			return err
 		}
 	}
-	return nil
+	return s.auditInv(ctx, "inventory.release", "reservation", id, nil, map[string]any{"variant_id": r.VariantID})
 }
 
 // ConvertReservation marks a reservation as CONVERTED (the order item has been
@@ -423,7 +452,7 @@ func (s *Service) ConvertReservation(ctx context.Context, id string) error {
 			return fmt.Errorf("record sale movement: %w", err)
 		}
 	}
-	return nil
+	return s.auditInv(ctx, "inventory.convert", "reservation", id, nil, map[string]any{"variant_id": r.VariantID})
 }
 
 // ExpireReservations is the periodic sweep: finds ACTIVE reservations whose

@@ -3809,3 +3809,54 @@ KH_ROLE=api KH_DB_URL="postgres://postgres@127.0.0.1:55432/khabavar?sslmode=disa
 | `0a14983` | `feat(rbac)`: احراز هویت روت‌های ادمین + outbox lease + ایزولاسیون تست |
 | `d2f5b6e` | `fix(commerce)`: هم‌ترازی refunds با اسکیما + رفع تداخل روت + نشت خطا |
 | `ffbe420` | `feat(commerce)`: ثبت payment_attempts تا سفارش پرداخت‌شده قابل بازپرداخت باشد |
+
+## §۵.۲۴ — [فاز ۱.۲] ردپای حسابرسی روی همهٔ روت‌های نوشتاری ادمین
+
+**هدف:** هر `POST/PATCH/PUT/DELETE` زیر `/api/v1/admin/*` باید یک ردیف حسابرسی با actor، عمل، نوع و شناسهٔ منبع بگذارد (IAM §۷).
+
+**سنجش اولیه (کد، نه STATUS.md):** `scripts/audit-admin-audit.py` نوشته شد و روی درخت اجرا شد.
+ادعای سند «۶۷ از ۷۱» دقیق نبود: واقعیت **۵۸ روت نوشتاری ادمین** بود که از آن‌ها **۴۸** بدون ردپا.
+
+**تغییرات:**
+
+| ماژول | چه چیزی اضافه شد |
+|---|---|
+| `content` | seam حسابرسی تازه (`AuditRecorder` + `SetAuditor` + `audit`)، ثبت روی create/update/status/source/topic/product-link |
+| `commerce` | `auditReturn` و ثبت روی decide/receive/refund مرجوعی |
+| `fulfillment` | `auditFulfilment` و ثبت روی create/status/shipment/event |
+| `inventory` | `auditInv` و ثبت روی warehouse/receive/reserve/release/convert/movement |
+| `catalog` | `auditCtx` (خواهرِ `audit` که request می‌گیرد) و ثبت روی create دسته/محصول/variant |
+| `suppliers` | ثبت روی create/update/evaluation |
+| `media` | seam حسابرسی تازه و ثبت روی upload/delete |
+| `identity` | seam حسابرسی روی `AdminStore` و ثبت روی create/update کاربر کارکنان |
+| `cmd` | سیم‌کشی `SetAuditor` برای content، media و AdminStore |
+
+**گیت تازه:** `scripts/audit-admin-audit.py --fail` — گراف فراخوانی درون‌پکیجی می‌سازد و از هر handler تا
+نوشتن حسابرسی، دسترس‌پذیری را می‌پرسد. تطبیق متنی نه: بسته‌ای که همهٔ نوشتن‌ها را از یک helper می‌فرستد
+برای تطبیق متنی «تمیز» به نظر می‌رسد و دسترس‌پذیری تنها پرسش صادق است. در `ci-local.sh` و CI blocking شد.
+
+**شاهد:**
+
+```
+$ python3 scripts/audit-admin-audit.py --fail
+admin write routes: 58
+ADMIN AUDIT: clean — every write route leaves a trail
+
+$ go build ./... && go vet ./... && gofmt -l .
+(no output)
+$ go test ./...
+20 packages ok, 0 FAIL
+$ python3 scripts/audit-routes.py --fail
+mounted: 138 | declared: 138 (api 134, site 5)
+```
+
+**وضعیت:** ✅ تأییدشده
+
+**محدودیت ثبت‌شده:** ردیف حسابرسی پس از commit تراکنش نوشته می‌شود، نه داخل آن — اینترفیس
+`AuditRecorder` زمینه‌محور است و همهٔ ماژول‌ها همین الگو را دارند. rollback ردیف نمی‌گذارد، ولی
+بین commit و ثبت یک پنجرهٔ نظری هست. اگر مالک بخواهد داخل تراکنش باشد، اینترفیس باید tx بگیرد.
+
+**سه باگ در خود گیت پیدا شد و رفع شد** (هر سه باعث گزارش کاذب می‌شدند):
+۱) `FUNC` فقط نام تابع را کلید می‌کرد؛ بسته‌ای که هم `(*Service).CreateRefund` و هم `(*DBStore).CreateRefund` دارد، متد store را برمی‌داشت. حالا گیرندهٔ `*Service` برنده است.
+۲) `CALL` فراخوانی‌های سطح‌بسته (`decideReturnHandler(...)`) و method-value (`svc.SubmitForReview`) را نمی‌دید.
+۳) مجموعهٔ `seen` بین شاخه‌های خواهر مشترک بود و یک شاخهٔ بن‌بست، شاخهٔ بعدی را مسموم می‌کرد.

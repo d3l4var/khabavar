@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/khabavar/khabavar/internal/modules/audit"
 	"github.com/khabavar/khabavar/internal/modules/authorization"
 	"github.com/khabavar/khabavar/internal/modules/catalog"
@@ -156,6 +158,14 @@ type apiMux struct {
 
 // newAPIMux builds the mux wrapper. guard must authenticate the caller and check the
 // permission code; runAPI passes authorization.Authenticate ∘ RequireAudited.
+// newAdminStore wires the staff-account store with the audit recorder, so creating or editing a
+// staff account leaves a row (IAM §۷).
+func newAdminStore(pool *pgxpool.Pool, auditor *audit.Recorder) *identity.AdminStore {
+	s := identity.NewAdminStore(pool)
+	s.SetAuditor(auditor)
+	return s
+}
+
 func newAPIMux(mux *http.ServeMux, guard func(string, http.Handler) http.Handler, resolve authorization.SubjectResolver) *apiMux {
 	return &apiMux{mux: mux, guard: guard, resolve: resolve, mounted: map[string]string{}}
 }

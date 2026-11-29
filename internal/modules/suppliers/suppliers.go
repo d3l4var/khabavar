@@ -220,7 +220,14 @@ func (s *Service) CreateSupplier(ctx context.Context, sup Supplier) (string, err
 	if sup.Status != SupplierActive {
 		return "", ErrInvalidStatus
 	}
-	return s.store.CreateSupplier(ctx, sup)
+	id, err := s.store.CreateSupplier(ctx, sup)
+	if err != nil {
+		return "", err
+	}
+	if err := s.audit(ctx, "supplier.create", id, nil, map[string]any{"name": sup.Name, "status": sup.Status}); err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 // UpdateSupplierStatus transitions a supplier's status. The allowed transitions:
@@ -408,7 +415,14 @@ func (s *Service) CreateEvaluation(ctx context.Context, ev Evaluation) (string, 
 		ev.WeightsVersion = WeightsVersion
 	}
 	ev.TotalScore = computeWeightedTotal(ev)
-	return s.store.CreateEvaluation(ctx, ev)
+	id, err := s.store.CreateEvaluation(ctx, ev)
+	if err != nil {
+		return "", err
+	}
+	if err := s.audit(ctx, "supplier.evaluation", ev.SupplierID, nil, map[string]any{"evaluation_id": id, "quality_score": ev.QualityScore}); err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 // computeWeightedTotal applies the R-05 §۳ weights to the criterion scores.
@@ -477,6 +491,9 @@ func (s *Service) UpdateSupplier(ctx context.Context, id string, patch SupplierP
 		return nil, ErrSupplierNameRequired
 	}
 	if err := s.store.UpdateSupplier(ctx, *sup); err != nil {
+		return nil, err
+	}
+	if err := s.audit(ctx, "supplier.update", id, nil, map[string]any{"name": sup.Name, "status": sup.Status}); err != nil {
 		return nil, err
 	}
 	return sup, nil

@@ -188,6 +188,18 @@ type AuditRecorder interface {
 // SetAuditor wires the audit recorder (nil = no audit writes).
 func (s *Service) SetAuditor(a AuditRecorder) { s.auditor = a }
 
+// auditFulfilment records a fulfilment or shipment action. A nil auditor is a no-op; a real
+// failure is returned so the caller never reports success without a trail.
+func (s *Service) auditFulfilment(ctx context.Context, action, resourceType, entityID string, oldV, newV any) error {
+	if s.auditor == nil {
+		return nil
+	}
+	if err := s.auditor.Record(ctx, "ADMIN", shared.ActorID(ctx), action, resourceType, entityID, oldV, newV, ""); err != nil {
+		return fmt.Errorf("audit %s: %w", action, err)
+	}
+	return nil
+}
+
 // NewService wires the store. now is injected for deterministic tests.
 func NewService(store Store) *Service {
 	return &Service{store: store, now: time.Now}
@@ -217,7 +229,14 @@ func (s *Service) CreateFulfillmentOrder(ctx context.Context, fo FulfillmentOrde
 	if fo.Status == "" {
 		fo.Status = FulfillmentPending
 	}
-	return s.store.CreateFulfillmentOrder(ctx, fo)
+	id, err := s.store.CreateFulfillmentOrder(ctx, fo)
+	if err != nil {
+		return "", err
+	}
+	if err := s.auditFulfilment(ctx, "fulfillment.create", "fulfillment_order", id, nil, map[string]any{"order_id": fo.OrderID, "status": fo.Status}); err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 // validSourceType checks the source_type enum.
@@ -290,7 +309,11 @@ func (s *Service) transitionFulfillment(ctx context.Context, id, to string, allo
 	if !statusInList(fo.Status, allowedFrom) {
 		return fmt.Errorf("%w: %s → %s", ErrInvalidFulfillmentStatus, fo.Status, to)
 	}
-	return s.store.UpdateFulfillmentOrderStatus(ctx, id, to, s.now())
+	if err := s.store.UpdateFulfillmentOrderStatus(ctx, id, to, s.now()); err != nil {
+		return err
+	}
+	return s.auditFulfilment(ctx, "fulfillment.status", "fulfillment_order", id,
+		map[string]any{"status": fo.Status}, map[string]any{"status": to})
 }
 
 func statusInList(s string, list []string) bool {
@@ -355,7 +378,14 @@ func (s *Service) CreateShipment(ctx context.Context, sh Shipment) (string, erro
 	if fo.Status != FulfillmentReady && fo.Status != FulfillmentProcessing && fo.Status != FulfillmentShipped {
 		return "", fmt.Errorf("%w: fulfillment status=%s", ErrInvalidFulfillmentStatus, fo.Status)
 	}
-	return s.store.CreateShipment(ctx, sh)
+	id, err := s.store.CreateShipment(ctx, sh)
+	if err != nil {
+		return "", err
+	}
+	if err := s.auditFulfilment(ctx, "shipment.create", "shipment", id, nil, map[string]any{"carrier": sh.Carrier, "tracking": sh.TrackingNumber}); err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 // TransitionShipmentStatus moves a shipment through its lifecycle. The allowed
@@ -501,11 +531,19 @@ func (s *Service) AddShipmentEvent(ctx context.Context, shipmentID, eventCode, d
 	if occurredAt.IsZero() {
 		occurredAt = s.now()
 	}
-	return s.store.RecordShipmentEvent(ctx, ShipmentEvent{
+	id, err := s.store.RecordShipmentEvent(ctx, ShipmentEvent{
 		ShipmentID:  shipmentID,
 		EventCode:   eventCode,
 		Description: description,
 		OccurredAt:  occurredAt,
 		Source:      source,
 	})
+	if err != nil {
+		return "", err
+	}
+	if aerr := s.auditFulfilment(ctx, "shipment.event", "shipment", shipmentID, nil,
+		map[string]any{"event_code": eventCode, "source": source}); aerr != nil {
+		return "", aerr
+	}
+	return id, nil
 }

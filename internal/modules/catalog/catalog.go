@@ -169,7 +169,14 @@ func (s *Service) CreateCategory(ctx context.Context, c Category) (string, error
 	if c.Status == "" {
 		c.Status = CategoryStatusActive
 	}
-	return s.store.CreateCategory(ctx, c)
+	id, err := s.store.CreateCategory(ctx, c)
+	if err != nil {
+		return "", err
+	}
+	if err := s.auditCtx(ctx, "category.create", id, nil, map[string]any{"slug": c.Slug}); err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 // CategoryTree loads all categories and assembles them into a forest ordered by
@@ -230,7 +237,14 @@ func (s *Service) CreateProduct(ctx context.Context, p Product) (string, error) 
 	if p.Status != ProductDraft {
 		return "", ErrInvalidStatus
 	}
-	return s.store.CreateProduct(ctx, p)
+	id, err := s.store.CreateProduct(ctx, p)
+	if err != nil {
+		return "", err
+	}
+	if err := s.auditCtx(ctx, "product.create", id, nil, map[string]any{"slug": p.Slug, "status": p.Status}); err != nil {
+		return "", err
+	}
+	return id, nil
 }
 
 // publishGateSatisfied reports whether the MA-1/MA-6 fields are all present: the same
@@ -341,5 +355,12 @@ func (s *Service) CreateVariant(ctx context.Context, v Variant) (string, error) 
 	if existing != nil {
 		return "", ErrDuplicateSKU
 	}
-	return s.store.CreateVariant(ctx, v)
+	id, err := s.store.CreateVariant(ctx, v)
+	if err != nil {
+		return "", err
+	}
+	if err := s.auditCtx(ctx, "variant.create", id, nil, map[string]any{"sku": v.SKU, "product_id": v.ProductID}); err != nil {
+		return "", err
+	}
+	return id, nil
 }

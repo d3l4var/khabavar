@@ -19,7 +19,8 @@ import (
 
 // AdminStore reads the staff/IAM tables for the panel.
 type AdminStore struct {
-	pool *pgxpool.Pool
+	pool    *pgxpool.Pool
+	auditor AuditRecorder // optional; wired via SetAuditor (nil → no audit writes)
 }
 
 // NewAdminStore wires the reader to the pool.
