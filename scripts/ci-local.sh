@@ -55,6 +55,9 @@ gate "adr" python3 scripts/audit-adr.py --fail
 # Lighthouse needs a served stack and a real Chrome, so it runs here and not on the
 # GitHub runner, where neither is guaranteed.
 gate "lighthouse" bash scripts/lighthouse.sh --fail
+# Drives the running panel: the login flow is behaviour, not markup, and only a browser
+# can tell the difference between "logged in" and "showed an error and kept the token".
+gate "login flow" node scripts/login-flow.mjs
 gate "nginx routing" python3 scripts/audit-nginx.py --fail
 gate "contract conformance" python3 scripts/audit-contract-conformance.py --fail
 gate "coverage thresholds" python3 scripts/audit-coverage.py --fail

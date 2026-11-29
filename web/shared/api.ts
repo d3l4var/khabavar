@@ -331,6 +331,18 @@ export async function adminLogin(email: string, password: string) {
 // Authorization header; the staff login also sets an HttpOnly cookie scoped to /oauth.
 // The verifier stays in sessionStorage and the code is useless without it.
 
+// PKCE needs Web Crypto, and browsers only expose it in a secure context. On plain HTTP
+// crypto.subtle is undefined and the digest throws — after the password login has already
+// stored a token. That half-success is what put an error message next to a working session.
+export function oidcAvailable(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    window.isSecureContext === true &&
+    typeof crypto !== 'undefined' &&
+    typeof crypto.subtle !== 'undefined'
+  )
+}
+
 const PKCE_KEY = 'kh.pkce'
 export const ADMIN_CLIENT_ID = 'khabavar-admin'
 
@@ -347,8 +359,11 @@ export function adminRedirectURI(): string {
 }
 
 // beginOIDCLogin authenticates the staff member and returns the URL to navigate to.
-export async function beginOIDCLogin(email: string, password: string): Promise<string> {
-  await adminLogin(email, password) // sets the HttpOnly /oauth cookie
+export async function beginOIDCLogin(email: string, password: string): Promise<string | null> {
+  await adminLogin(email, password) // sets the HttpOnly /oauth cookie and the session token
+  // No secure context means no PKCE. Do not fail a login that already succeeded: the
+  // session token from adminLogin is enough for every /admin/* call.
+  if (!oidcAvailable()) return null
   const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)))
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))
   const state = b64url(crypto.getRandomValues(new Uint8Array(12)))
@@ -374,9 +389,26 @@ export async function completeOIDCLogin(): Promise<boolean> {
   const url = new URL(window.location.href)
   const code = url.searchParams.get('code')
   if (!code) return false
+
+  // The code is single-use. Clear it before the exchange: leaving it in the URL meant a reload
+  // re-ran the exchange with a consumed code, found no verifier, and reported "pkce_missing"
+  // over a session that was working. replaceState is guarded because a minimal browser can
+  // hang on it, and losing the URL cleanup is better than losing the login.
+  try {
+    url.searchParams.delete('code')
+    url.searchParams.delete('state')
+    window.history.replaceState({}, '', url.pathname + url.search + url.hash)
+  } catch {
+    /* the exchange below does not depend on the URL */
+  }
+
   const raw = sessionStorage.getItem(PKCE_KEY)
   sessionStorage.removeItem(PKCE_KEY)
-  if (!raw) throw new ApiError(400, 'pkce_missing', 'جریان ورود منقضی شده است؛ دوباره وارد شوید.')
+  if (!raw) {
+    // No verifier but a token: the session is already usable, so this is not an error.
+    if (adminToken()) return true
+    throw new ApiError(400, 'pkce_missing', 'جریان ورود منقضی شده است؛ دوباره وارد شوید.')
+  }
   const saved = JSON.parse(raw) as { verifier: string; state: string }
   if (url.searchParams.get('state') !== saved.state) {
     throw new ApiError(400, 'state_mismatch', 'پاسخ ورود با درخواست هم‌خوان نیست.')
@@ -392,7 +424,10 @@ export async function completeOIDCLogin(): Promise<boolean> {
       code_verifier: saved.verifier,
     }),
   })
-  if (!res.ok) throw new ApiError(res.status, 'oidc_token_failed', 'تبدیل کد به توکن ناموفق بود.')
+  if (!res.ok) {
+    if (adminToken()) return true
+    throw new ApiError(res.status, 'oidc_token_failed', 'تبدیل کد به توکن ناموفق بود.')
+  }
   const tokens = (await res.json()) as { access_token: string }
   setAdminToken(tokens.access_token)
   return true

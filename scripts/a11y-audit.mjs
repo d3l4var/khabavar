@@ -150,7 +150,7 @@ for (const path of paths) {
 }
 
 ws.close()
-browser.kill()
+browser.kill('SIGKILL') // SIGTERM leaves Lightpanda running; the next gate then collides on its CDP port
 server.close()
 console.log(failed === 0 ? 'a11y: clean' : `a11y: ${failed} page(s) with violations`)
 process.exit(failed === 0 ? 0 : 1)

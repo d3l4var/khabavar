@@ -3959,3 +3959,55 @@ roles=10 perms=24 warehouses=1 articles=1
 ### گیت
 
 مرحلهٔ «seed demo data on top of the baseline» به job `db-migrate` اضافه شد، با ادعای صریح روی ردیف‌هایی که دمو به آن‌ها نیاز دارد. seed‌ای که بی‌صدا هیچ ردیفی درج نکند از seed‌ای که خطا بدهد بدتر است.
+
+## §۵.۲۸ — [H-003 / A.۱] باگ لاگین: ارور کنار نشستی که کار می‌کرد
+
+**تاریخ:** ۲۰۲۶-۱۱-۲۹
+
+### علت واقعی
+
+`beginOIDCLogin` اول `adminLogin` را صدا می‌زند که **توکن نشست را ذخیره می‌کند**، و بعد digest مربوط به PKCE را می‌سازد. Web Crypto فقط در secure context در دسترس است؛ روی HTTP ساده `crypto.subtle` تعریف‌نشده است و digest می‌ترکد.
+
+نتیجه: توکن ذخیره شده، ارور نمایش داده می‌شود، و رفرش بعدی به داشبورد می‌رود چون `adminToken()` دیگر خالی نیست. دقیقاً همان چیزی که مالک گزارش کرد.
+
+### سه اصلاح
+
+1. `oidcAvailable()` اضافه شد: اگر `isSecureContext` نباشد، پای OIDC کلاً کنار می‌رود و لاگین با همان توکن رمز کار می‌کند.
+2. `?code=` **قبل از** exchange از URL پاک می‌شود. قبلاً می‌ماند و رفرش، exchange را با کد مصرف‌شده دوباره اجرا می‌کرد → `pkce_missing`. `replaceState` در try/catch است چون مرورگر مینیمال می‌تواند روی آن هنگ کند.
+3. اگر exchange شکست خورد ولی توکن هست، نشست معتبر تلقی می‌شود — ارور کنار داشبوردی که دارد لود می‌شود معنا ندارد.
+
+### تست
+
+`scripts/login-flow.mjs` — پنل را با CDP در مرورگر واقعی می‌راند و هفت ادعا را می‌سنجد:
+
+```
+PASS origin is not a secure context — isSecureContext=false
+PASS session token stored — 64 chars
+PASS panel rendered without a manual refresh — h1="سفارش‌ها"
+PASS no error text on the page
+PASS authorization code is not left in the URL
+PASS panel still there after reload
+PASS no error after reload
+LOGIN FLOW: clean
+```
+
+عمداً روی `127.0.0.1` سرو نمی‌کند: loopback در مرورگر secure context است و مسیر باگ را دور می‌زند.
+
+### دو چیزی که در مسیر ساخت تست معلوم شد
+
+**ادعای اولم غلط بود.** نوشتم «داشبورد»، ولی مسیر پیش‌فرض پنل `#/orders` است. تست درست شکست خورد و ادعا اصلاح شد — نه کد.
+
+**نشت پروسه.** `a11y-audit.mjs` با `browser.kill()` (SIGTERM) Lightpanda را رها می‌کرد و گیت بعدی روی پورت CDP ثابت برخورد می‌کرد. حالا SIGKILL می‌فرستد و پورت از PID مشتق می‌شود. **سه پروسه هنوز باقی می‌ماند** — برخورد حل شد، نشت نه. ثبت شد، پنهان نشد.
+
+### گیت
+
+`gate "login flow" node scripts/login-flow.mjs` به `ci-local.sh` اضافه شد. عمداً در GitHub workflow نیست: به پنلِ در حال اجرا نیاز دارد.
+
+### شاهد
+
+```
+go build · vet · gofmt پاک · ۲۱ بسته ok
+adr clean · adapters 4/4 · admin audit clean · routes 139/139 · path params · conformance · nginx · env
+a11y 17/17 · login flow 7/7
+تست قرمز شد با برگرداندن رفع (red_exit=1) و سبز با برگرداندن آن (green_exit=0)
+```

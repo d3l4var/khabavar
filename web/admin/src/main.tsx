@@ -59,7 +59,7 @@ function useHashRoute() {
   return hash
 }
 
-function LoginScreen({ initialError }: { initialError?: string | null }) {
+function LoginScreen({ initialError, onAuthed }: { initialError?: string | null; onAuthed: () => void }) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
@@ -72,7 +72,14 @@ function LoginScreen({ initialError }: { initialError?: string | null }) {
     try {
       // Full-page navigation: authorize authenticates with the HttpOnly cookie the
       // login just set, which a fetch cannot carry across a redirect.
-      window.location.href = await beginOIDCLogin(email, password)
+      const target = await beginOIDCLogin(email, password)
+      if (target) {
+        window.location.href = target
+        return
+      }
+      // No secure context, so no PKCE. The password login already stored a session token;
+      // go straight in instead of showing an error over a working session.
+      onAuthed()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'ورود ناموفق بود.')
     } finally {
@@ -770,7 +777,7 @@ function App() {
       <div style={{ minHeight: '100%', display: 'flex', flexDirection: 'column' }}>
         <Header items={[]} />
         <main style={{ flex: 1 }}>
-          <LoginScreen initialError={bootError} />
+          <LoginScreen initialError={bootError} onAuthed={() => setAuthed(true)} />
         </main>
         <Footer />
       </div>
