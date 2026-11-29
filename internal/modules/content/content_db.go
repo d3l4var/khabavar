@@ -47,6 +47,23 @@ func (s *DBStore) GetTopic(ctx context.Context, id string) (*Topic, error) {
 	return &t, nil
 }
 
+func (s *DBStore) GetTopicBySlug(ctx context.Context, slug string) (*Topic, error) {
+	var t Topic
+	var parentID pgtype.Text
+	err := s.pool.QueryRow(ctx,
+		`SELECT id, name, slug, parent_id, sort_order, status, created_at
+		   FROM topics WHERE slug = $1`, slug).
+		Scan(&t.ID, &t.Name, &t.Slug, &parentID, &t.SortOrder, &t.Status, &t.CreatedAt)
+	if err == pgx.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	t.ParentID = textOr(parentID)
+	return &t, nil
+}
+
 func (s *DBStore) ListTopics(ctx context.Context) ([]Topic, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT id, name, slug, parent_id, sort_order, status, created_at

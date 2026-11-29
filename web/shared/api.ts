@@ -249,6 +249,12 @@ export async function getArticle(slug: string) {
   return request<{ data: Article }>(`/articles/${encodeURIComponent(slug)}`)
 }
 
+// One topic by slug. The list endpoint is for the index; a deep link should not have to
+// download the whole tree to render one heading.
+export async function getTopicBySlug(slug: string) {
+  return request<{ data: Topic }>(`/topics/${encodeURIComponent(slug)}`)
+}
+
 export async function listTopics() {
   return request<{ data: Topic[] }>('/topics')
 }

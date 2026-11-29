@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Badge, Button, Card, Container, Footer, Grid, Header, StateBlock, useAsync } from '../../shared/components'
-import { getArticle, getArticleProducts, listArticles, listArticlesByTopic, listTopics, type Article, type Topic } from '../../shared/api'
+import { getArticle, getArticleProducts, getTopicBySlug, listArticles, listArticlesByTopic, listTopics, type Article, type Topic } from '../../shared/api'
 import { ErrorBoundary } from '../../shared/ErrorBoundary'
 import '../../shared/tokens.css'
 
@@ -66,7 +66,7 @@ function TopicChips({ topics }: { topics: Topic[] }) {
   return (
     <div style={{ display: 'flex', gap: 'var(--kh-space-2)', flexWrap: 'wrap', margin: 'var(--kh-space-4) 0' }}>
       {topics.map((t) => (
-        <Button key={t.id} href={`#/topic/${encodeURIComponent(t.id)}`} variant="ghost">
+        <Button key={t.id} href={`#/topic/${encodeURIComponent(t.slug)}`} variant="ghost">
           {t.name}
         </Button>
       ))}
@@ -115,7 +115,7 @@ function TopicsScreen() {
         <div style={{ display: 'grid', gap: 'var(--kh-space-2)', maxWidth: '520px' }}>
           {(topics.data.data ?? []).map((t) => (
             <Card key={t.id}>
-              <a href={`#/topic/${encodeURIComponent(t.id)}`} style={{ color: 'var(--kh-text)' }}>
+              <a href={`#/topic/${encodeURIComponent(t.slug)}`} style={{ color: 'var(--kh-text)' }}>
                 {t.name}
               </a>
               <span style={{ color: 'var(--kh-text-muted)', fontSize: 'var(--kh-text-sm)' }}> /{t.slug}</span>
@@ -127,17 +127,19 @@ function TopicsScreen() {
   )
 }
 
-function TopicScreen({ id }: { id: string }) {
-  const articles = useAsync(() => listArticlesByTopic(id, 1, 20), [id])
-  const topics = useAsync(() => listTopics(), [])
-  const topic = (topics.data?.data ?? []).find((t) => t.id === id)
+function TopicScreen({ slug }: { slug: string }) {
+  // Resolve the topic by slug: one request, and a topic that is not in the index still renders.
+  const topic = useAsync(() => getTopicBySlug(slug), [slug])
+  const topicID = topic.data?.data?.id ?? ''
+  const articles = useAsync(() => (topicID ? listArticlesByTopic(topicID, 1, 20) : Promise.resolve(null)), [topicID])
+  const name = topic.data?.data?.name ?? 'موضوع'
 
   return (
     <Container>
       <p style={{ marginTop: 'var(--kh-space-5)' }}>
         <a href="#/">‹ مجله</a>
       </p>
-      <h1>{topic ? topic.name : 'موضوع'}</h1>
+      <h1>{name}</h1>
       {articles.loading ? <StateBlock kind="loading" /> : null}
       {articles.error ? <StateBlock kind="error" message={articles.error} onRetry={articles.retry} /> : null}
       {articles.data && (articles.data.data ?? []).length === 0 ? (
@@ -229,7 +231,7 @@ function App() {
       screen = <ArticleScreen slug={route.param} />
       break
     case 'topic':
-      screen = <TopicScreen id={route.param} />
+      screen = <TopicScreen slug={route.param} />
       break
     case 'topics':
       screen = <TopicsScreen />

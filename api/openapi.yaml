@@ -2893,6 +2893,24 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /topics/{slug}:
+    get:
+      operationId: getTopicBySlug
+      tags: [content]
+      summary: یک موضوع با slug
+      description: |
+        مجله موضوع‌ها را با slug deep-link می‌کند. پیش از این فقط فهرست وجود داشت و SPA کل
+        فهرست را می‌گرفت و سمت کلاینت فیلتر می‌کرد.
+      security: []
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: پاسخ موفق }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /variants/{id}/price:
     get:
       operationId: getVariantsIdPrice

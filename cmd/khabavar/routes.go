@@ -421,6 +421,7 @@ func mountRoutes(api *apiMux, s services) {
 
 	// ── content / magazine (P4) ──
 	api.public("GET /api/v1/topics", content.ListTopicsHandler(s.content))
+	api.public("GET /api/v1/topics/{slug}", content.TopicBySlugHandler(s.content))
 	api.admin("POST /api/v1/admin/topics", content.CreateTopicHandler(s.content))
 	api.public("GET /api/v1/articles", content.ListPublishedArticlesHandler(s.content))
 	api.public("GET /api/v1/articles/{slug}", content.GetArticleBySlugHandler(s.content))

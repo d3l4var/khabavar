@@ -61,6 +61,18 @@ func (m *memStore) findBySlug(slug, excludeID string) (string, bool) {
 	return "", false
 }
 
+func (m *memStore) GetTopicBySlug(_ context.Context, slug string) (*Topic, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, t := range m.topics {
+		if t.Slug == slug {
+			cp := *t
+			return &cp, nil
+		}
+	}
+	return nil, nil
+}
+
 func (m *memStore) GetTopic(_ context.Context, id string) (*Topic, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -719,5 +731,37 @@ func TestListTranslations(t *testing.T) {
 	}
 	if len(trans) != 2 {
 		t.Fatalf("translations=%d want 2", len(trans))
+	}
+}
+
+// TestGetTopicBySlug: the magazine deep-links topics by slug, so the lookup has to answer by slug
+// and has to say "not found" with a nil, not an error — the handler turns nil into a 404.
+func TestGetTopicBySlug(t *testing.T) {
+	store := newMemStore()
+	svc := NewService(store)
+	ctx := context.Background()
+
+	id, err := svc.CreateTopic(ctx, Topic{Name: "علوم خواب", Slug: "sleep-science", Status: "ACTIVE"})
+	if err != nil {
+		t.Fatalf("CreateTopic: %v", err)
+	}
+
+	got, err := svc.GetTopicBySlug(ctx, "sleep-science")
+	if err != nil {
+		t.Fatalf("GetTopicBySlug: %v", err)
+	}
+	if got == nil {
+		t.Fatal("a topic that exists must not come back nil")
+	}
+	if got.ID != id {
+		t.Fatalf("wrong topic: want %s, got %s", id, got.ID)
+	}
+
+	missing, err := svc.GetTopicBySlug(ctx, "no-such-topic")
+	if err != nil {
+		t.Fatalf("a missing slug is not an error: %v", err)
+	}
+	if missing != nil {
+		t.Fatalf("a missing slug must be nil, got %+v", missing)
 	}
 }

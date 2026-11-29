@@ -143,6 +143,7 @@ type Store interface {
 	// Topics
 	CreateTopic(ctx context.Context, t Topic) (string, error)
 	GetTopic(ctx context.Context, id string) (*Topic, error)
+	GetTopicBySlug(ctx context.Context, slug string) (*Topic, error)
 	ListTopics(ctx context.Context) ([]Topic, error)
 	UpdateTopicStatus(ctx context.Context, id, status string) error
 
@@ -239,6 +240,12 @@ func (s *Service) CreateTopic(ctx context.Context, t Topic) (string, error) {
 		return "", err
 	}
 	return id, nil
+}
+
+// GetTopicBySlug resolves a topic by its public slug. The magazine deep-links topics by slug,
+// so the list endpoint alone forced the SPA to fetch everything and filter client-side.
+func (s *Service) GetTopicBySlug(ctx context.Context, slug string) (*Topic, error) {
+	return s.store.GetTopicBySlug(ctx, slug)
 }
 
 // ListTopics returns the full topic list (the frontend builds the tree).

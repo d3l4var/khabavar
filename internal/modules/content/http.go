@@ -26,6 +26,24 @@ func ListTopicsHandler(svc *Service) http.HandlerFunc {
 	}
 }
 
+// TopicBySlugHandler serves GET /api/v1/topics/{slug}.
+func TopicBySlugHandler(svc *Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		t, err := svc.GetTopicBySlug(r.Context(), r.PathValue("slug"))
+		if err != nil {
+			writeContentSvcErr(w, err)
+			return
+		}
+		if t == nil {
+			writeJSON(w, http.StatusNotFound, map[string]any{
+				"error": map[string]any{"code": "topic_not_found", "message": "موضوع یافت نشد."},
+			})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"data": t})
+	}
+}
+
 // CreateTopicHandler serves POST /api/v1/admin/topics.
 func CreateTopicHandler(svc *Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
