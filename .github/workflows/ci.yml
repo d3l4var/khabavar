@@ -192,6 +192,20 @@ jobs:
           done
       - name: seed baseline (10 roles, 24 permissions, 4 OIDC clients, 11 topics)
         run: psql "$PG_URL" -v ON_ERROR_STOP=1 -q -f seed/001_seed_baseline.sql
+
+      # The demo seed is what a person runs to see the shop with data in it. Nothing else
+      # exercises it, so it is applied here and the rows the demo depends on are asserted —
+      # a seed that silently inserts nothing is worse than one that fails.
+      - name: seed demo data on top of the baseline
+        run: |
+          set -euo pipefail
+          psql "$PG_URL" -v ON_ERROR_STOP=1 -q -f seed/003_demo.sql
+          got=$(psql "$PG_URL" -tAc "select (select count(*) from products)||'/'||
+            (select count(*) from product_variants)||'/'||(select count(*) from orders)||'/'||
+            (select count(*) from articles)")
+          echo "products/variants/orders/articles = $got"
+          # 3 products, not 4: 002_ci_fixtures adds a fourth and is not part of this path.
+          [ "$got" = "3/3/5/1" ] || { echo "demo seed produced $got, want 3/3/5/1"; exit 1; }
       - name: assert the seeded RBAC matrix
         run: |
           set -euo pipefail
