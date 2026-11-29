@@ -148,6 +148,9 @@ jobs:
       - name: Every external seam must be swappable by configuration (ADR-ARCH-011)
         run: python3 scripts/audit-adapters.py --fail
 
+      - name: Code that cites an ADR must be able to point at one
+        run: python3 scripts/audit-adr.py --fail
+
       - name: nginx routing (deployment config vs role tables)
         run: python3 scripts/audit-nginx.py --fail
 

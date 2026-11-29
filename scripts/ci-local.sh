@@ -51,6 +51,7 @@ gate "routes vs contract" python3 scripts/audit-routes.py --fail --fail-undocume
 gate "path params" python3 scripts/audit-pathparams.py --fail
 gate "admin audit" python3 scripts/audit-admin-audit.py --fail
 gate "adapter seams" python3 scripts/audit-adapters.py --fail
+gate "adr" python3 scripts/audit-adr.py --fail
 gate "nginx routing" python3 scripts/audit-nginx.py --fail
 gate "contract conformance" python3 scripts/audit-contract-conformance.py --fail
 gate "coverage thresholds" python3 scripts/audit-coverage.py --fail
