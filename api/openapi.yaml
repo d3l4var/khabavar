@@ -81,12 +81,21 @@ tags:
   - name: admin-system
     description: پنل مدیریت — کاربران، نقش‌ها، Audit Log
 
+  - name: payments
+    description: پرداخت — شروع، بازگشت و تأیید
 security:
   - oauth2:
       - customer.basic
 
 components:
   securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Access Token کوتاه‌عمر از Central Identity. عملیات پنل با این طرح امنیت می‌شوند؛
+        scope و مجوز ریزدانه سمت سرور کنترل می‌شود (IAM §۱).
     oauth2:
       type: oauth2
       description: |
@@ -678,36 +687,6 @@ components:
           items: { type: string }
         published_at: { type: string, format: date-time }
         reading_minutes: { type: integer }
-
-    ArticleDetail:
-      allOf:
-        - $ref: "#/components/schemas/ArticleSummary"
-        - type: object
-          properties:
-            body: { type: string, description: HTML ایمن‌سازی‌شده از تحریریه }
-            language: { type: string, default: fa-IR }
-            source_type: { type: string, enum: [ORIGINAL, TRANSLATION, CURATED] }
-            sources:
-              type: array
-              items:
-                type: object
-                description: منابع علمی — ADR-CONTENT-001 (انتشار فقط با ≥۱ منبع)
-                properties:
-                  source_type: { type: string, enum: [JOURNAL, BOOK, GUIDELINE, EXPERT, OTHER] }
-                  citation: { type: string }
-                  url: { type: string }
-            related_products:
-              type: array
-              items:
-                type: object
-                properties:
-                  product_slug: { type: string }
-                  product_title: { type: string }
-                  relation_type: { $ref: "#/components/schemas/RelationType" }
-            parent_article:
-              type: object
-              properties:
-                slug: { type: string, description: مقاله مبدأ در جریان ترجمه (SAD §7.2) }
 
     ArticleSummaryList:
       type: object

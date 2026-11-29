@@ -13,6 +13,10 @@ info:
     مسیرهای سطح سایت: نقشهٔ سایت، قواعد خزش، خلاصهٔ ماشین‌خوان و صفحات سرور-رندر.
     این‌ها API نیستند؛ HTML یا متن ساده برمی‌گردانند.
 
+tags:
+  - name: discoverability
+    description: کشف‌پذیری — نقشهٔ سایت، قواعد خزش، خلاصهٔ ماشین‌خوان و صفحات سرور-رندر
+
 servers:
   - url: /
 
@@ -38,6 +42,8 @@ paths:
       operationId: getRobots
       tags: [discoverability]
       summary: قواعد خزش — پنل و API ادمین بسته است
+      description: |
+        مسیرهای پنل مدیریت و API ادمین از خزش بسته‌اند؛ فروشگاه، مجله و نقشهٔ سایت باز.
       security: []
       responses:
         "200":
@@ -84,6 +90,9 @@ paths:
       operationId: getStorefrontArticlePage
       tags: [discoverability]
       summary: صفحهٔ مقاله — HTML سرور-رندر با schema.org Article
+      description: |
+        سند کامل HTML برای crawlerها و مدل‌های زبانی، شامل بدنهٔ مقاله و datePublished.
+        مقالهٔ منتشرنشده ۴۰۴ می‌دهد.
       security: []
       parameters:
         - name: slug
