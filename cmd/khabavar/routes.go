@@ -48,6 +48,8 @@ var adminPermissions = map[string]string{
 
 	// ── suppliers (SUPPLIER_OPERATOR) ──
 	"POST /api/v1/admin/suppliers":                           "supplier.manage",
+	"GET /api/v1/admin/suppliers":                            "supplier.manage",
+	"GET /api/v1/admin/suppliers/{id}":                       "supplier.manage",
 	"PATCH /api/v1/admin/suppliers/{id}":                     "supplier.manage",
 	"PATCH /api/v1/admin/suppliers/{id}/status":              "supplier.manage",
 	"GET /api/v1/admin/supplier-variants/{id}/price-history": "supplier.manage",
@@ -66,6 +68,9 @@ var adminPermissions = map[string]string{
 
 	// ── fulfillment (ORDER_OPERATOR) ──
 	"POST /api/v1/admin/fulfillment-orders":                 "order.manage",
+	"GET /api/v1/admin/fulfillment-orders":                  "order.manage",
+	"GET /api/v1/admin/fulfillment-orders/{id}":             "order.manage",
+	"GET /api/v1/admin/shipments":                           "order.manage",
 	"POST /api/v1/admin/fulfillment-orders/{id}/confirm":    "order.manage",
 	"POST /api/v1/admin/fulfillment-orders/{id}/processing": "order.manage",
 	"POST /api/v1/admin/fulfillment-orders/{id}/ready":      "order.manage",
@@ -96,6 +101,7 @@ var adminPermissions = map[string]string{
 	"POST /api/v1/admin/products/{productId}/publish": "catalog.product.publish",
 	"POST /api/v1/admin/products/{productId}/status":  "catalog.product.publish",
 	"POST /api/v1/admin/categories":                   "catalog.attribute.manage",
+	"GET /api/v1/admin/categories":                    "catalog.attribute.manage",
 	"POST /api/v1/admin/variants":                     "catalog.product.edit",
 
 	// ── pricing writes (R-05) ──
@@ -380,6 +386,8 @@ func mountRoutes(api *apiMux, s services) {
 
 	// ── suppliers (P5c) ──
 	api.admin("POST /api/v1/admin/suppliers", suppliers.CreateSupplierHandler(s.suppliers))
+	api.admin("GET /api/v1/admin/suppliers", suppliers.ListSuppliersHandler(s.suppliers))
+	api.admin("GET /api/v1/admin/suppliers/{id}", suppliers.GetSupplierHandler(s.suppliers))
 	api.admin("PATCH /api/v1/admin/suppliers/{id}", suppliers.UpdateSupplierHandler(s.suppliers))
 	api.admin("PATCH /api/v1/admin/suppliers/{id}/status", suppliers.UpdateSupplierStatusHandler(s.suppliers))
 	api.public("GET /api/v1/variants/{id}/suppliers", suppliers.ListSupplierVariantsHandler(s.suppliers))
@@ -400,6 +408,9 @@ func mountRoutes(api *apiMux, s services) {
 
 	// ── fulfillment (P5e) ──
 	api.admin("POST /api/v1/admin/fulfillment-orders", fulfillment.CreateFulfillmentOrderHandler(s.fulfillment))
+	api.admin("GET /api/v1/admin/fulfillment-orders", fulfillment.ListFulfillmentOrdersHandler(s.fulfillment))
+	api.admin("GET /api/v1/admin/fulfillment-orders/{id}", fulfillment.GetFulfillmentOrderHandler(s.fulfillment))
+	api.admin("GET /api/v1/admin/shipments", fulfillment.ListShipmentsHandler(s.fulfillment))
 	api.admin("POST /api/v1/admin/fulfillment-orders/{id}/confirm", fulfillment.ConfirmFulfillmentHandler(s.fulfillment))
 	api.admin("POST /api/v1/admin/fulfillment-orders/{id}/processing", fulfillment.StartProcessingHandler(s.fulfillment))
 	api.admin("POST /api/v1/admin/fulfillment-orders/{id}/ready", fulfillment.MarkReadyHandler(s.fulfillment))
@@ -463,6 +474,7 @@ func mountRoutes(api *apiMux, s services) {
 	api.admin("POST /api/v1/admin/products/{productId}/publish", catalog.PublishProductHandler(s.catalog))
 	api.admin("POST /api/v1/admin/products/{productId}/status", catalog.ProductStatusHandler(s.catalog))
 	api.admin("POST /api/v1/admin/categories", catalog.CreateCategoryHandler(s.catalog))
+	api.admin("GET /api/v1/admin/categories", catalog.AdminListCategoriesHandler(s.catalog))
 	api.admin("POST /api/v1/admin/variants", catalog.CreateVariantHandler(s.catalog))
 
 	// ── pricing writes (R-05) ──

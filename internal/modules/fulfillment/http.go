@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 )
 
@@ -211,6 +212,58 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// ListFulfillmentOrdersHandler serves GET /api/v1/admin/fulfillment-orders.
+func ListFulfillmentOrdersHandler(svc *Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		page := atoiDefault(q.Get("page"), 1)
+		size := atoiDefault(q.Get("page_size"), 20)
+		items, total, err := svc.ListAllFulfillmentOrders(r.Context(), q.Get("status"), page, size)
+		if err != nil {
+			writeFulErr(w, http.StatusInternalServerError, "could not list fulfillment orders")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"data": items, "page": page, "page_size": size, "total": total,
+		})
+	}
+}
+
+// GetFulfillmentOrderHandler serves GET /api/v1/admin/fulfillment-orders/{id}.
+func GetFulfillmentOrderHandler(svc *Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		fo, err := svc.GetFulfillmentOrderByID(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeFulErr(w, http.StatusInternalServerError, "could not read fulfillment order")
+			return
+		}
+		if fo == nil {
+			writeFulErr(w, http.StatusNotFound, "fulfillment_order_not_found")
+			return
+		}
+		items, _ := svc.ListFulfillmentItemsByFulfillment(r.Context(), fo.ID)
+		shipments, _ := svc.ListShipmentsByFulfillment(r.Context(), fo.ID)
+		writeJSON(w, http.StatusOK, map[string]any{"data": fo, "items": items, "shipments": shipments})
+	}
+}
+
+// ListShipmentsHandler serves GET /api/v1/admin/shipments.
+func ListShipmentsHandler(svc *Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		page := atoiDefault(q.Get("page"), 1)
+		size := atoiDefault(q.Get("page_size"), 20)
+		items, total, err := svc.ListAllShipments(r.Context(), q.Get("status"), page, size)
+		if err != nil {
+			writeFulErr(w, http.StatusInternalServerError, "could not list shipments")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"data": items, "page": page, "page_size": size, "total": total,
+		})
+	}
+}
+
 // RecordShipmentEventHandler serves POST /api/v1/admin/shipments/{id}/events — a tracking
 // update that does not change the shipment status.
 func RecordShipmentEventHandler(svc *Service) http.HandlerFunc {
@@ -273,4 +326,13 @@ func CreateOrderFulfillmentHandler(svc *Service) http.HandlerFunc {
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{"id": id, "order_id": orderID})
 	}
+}
+
+// atoiDefault parses a positive query parameter, falling back to def.
+func atoiDefault(s string, def int) int {
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 1 {
+		return def
+	}
+	return n
 }

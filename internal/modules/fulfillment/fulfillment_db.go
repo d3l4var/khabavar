@@ -28,6 +28,75 @@ func (s *DBStore) CreateFulfillmentOrder(ctx context.Context, fo FulfillmentOrde
 	return id, err
 }
 
+func (s *DBStore) ListAllFulfillmentOrders(ctx context.Context, status string, page, pageSize int) ([]FulfillmentOrder, int, error) {
+	var total int
+	if err := s.pool.QueryRow(ctx,
+		`SELECT count(*) FROM fulfillment_orders WHERE ($1 = '' OR status = $1)`, status).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, order_id, source_type, warehouse_id, supplier_id, status,
+		        estimated_ready_at, estimated_delivery_at, created_at, updated_at
+		   FROM fulfillment_orders WHERE ($1 = '' OR status = $1)
+		  ORDER BY created_at DESC LIMIT $2 OFFSET $3`,
+		status, pageSize, (page-1)*pageSize)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := make([]FulfillmentOrder, 0, pageSize)
+	for rows.Next() {
+		var fo FulfillmentOrder
+		var warehouseID, supplierID pgtype.Text
+		var estReady, estDelivery pgtype.Timestamptz
+		if err := rows.Scan(&fo.ID, &fo.OrderID, &fo.SourceType, &warehouseID, &supplierID, &fo.Status,
+			&estReady, &estDelivery, &fo.CreatedAt, &fo.UpdatedAt); err != nil {
+			return nil, 0, err
+		}
+		fo.WarehouseID = textOr(warehouseID)
+		fo.SupplierID = textOr(supplierID)
+		fo.EstimatedReadyAt = timePtr(estReady)
+		fo.EstimatedDeliveryAt = timePtr(estDelivery)
+		out = append(out, fo)
+	}
+	return out, total, rows.Err()
+}
+
+func (s *DBStore) ListAllShipments(ctx context.Context, status string, page, pageSize int) ([]Shipment, int, error) {
+	var total int
+	if err := s.pool.QueryRow(ctx,
+		`SELECT count(*) FROM shipments WHERE ($1 = '' OR status = $1)`, status).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, fulfillment_order_id, carrier, service_type, tracking_number,
+		        shipping_cost, status, shipped_at, delivered_at, created_at
+		   FROM shipments WHERE ($1 = '' OR status = $1)
+		  ORDER BY created_at DESC LIMIT $2 OFFSET $3`,
+		status, pageSize, (page-1)*pageSize)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := make([]Shipment, 0, pageSize)
+	for rows.Next() {
+		var sh Shipment
+		var carrier, serviceType, tracking pgtype.Text
+		var shippedAt, deliveredAt pgtype.Timestamptz
+		if err := rows.Scan(&sh.ID, &sh.FulfillmentOrderID, &carrier, &serviceType, &tracking,
+			&sh.ShippingCost, &sh.Status, &shippedAt, &deliveredAt, &sh.CreatedAt); err != nil {
+			return nil, 0, err
+		}
+		sh.Carrier = textOr(carrier)
+		sh.ServiceType = textOr(serviceType)
+		sh.TrackingNumber = textOr(tracking)
+		sh.ShippedAt = timePtr(shippedAt)
+		sh.DeliveredAt = timePtr(deliveredAt)
+		out = append(out, sh)
+	}
+	return out, total, rows.Err()
+}
+
 func (s *DBStore) GetFulfillmentOrder(ctx context.Context, id string) (*FulfillmentOrder, error) {
 	var fo FulfillmentOrder
 	var warehouseID, supplierID pgtype.Text

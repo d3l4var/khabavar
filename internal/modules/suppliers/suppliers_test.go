@@ -65,6 +65,28 @@ func (m *memStore) UpdateSupplier(_ context.Context, sup Supplier) error {
 	return nil
 }
 
+func (m *memStore) ListSuppliers(_ context.Context, status string, page, pageSize int) ([]Supplier, int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	all := make([]Supplier, 0, len(m.suppliers))
+	for _, sup := range m.suppliers {
+		if status != "" && sup.Status != status {
+			continue
+		}
+		all = append(all, *sup)
+	}
+	total := len(all)
+	start := (page - 1) * pageSize
+	if start > total {
+		start = total
+	}
+	end := start + pageSize
+	if end > total {
+		end = total
+	}
+	return all[start:end], total, nil
+}
+
 func (m *memStore) GetSupplier(_ context.Context, id string) (*Supplier, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

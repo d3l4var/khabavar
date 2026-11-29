@@ -50,6 +50,28 @@ func (m *memStore) CreateFulfillmentOrder(_ context.Context, fo FulfillmentOrder
 	return id, nil
 }
 
+func (m *memStore) ListAllFulfillmentOrders(_ context.Context, status string, page, pageSize int) ([]FulfillmentOrder, int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	all := make([]FulfillmentOrder, 0, len(m.fulfill))
+	for _, fo := range m.fulfill {
+		if status != "" && fo.Status != status {
+			continue
+		}
+		all = append(all, *fo)
+	}
+	total := len(all)
+	start := (page - 1) * pageSize
+	if start > total {
+		start = total
+	}
+	end := start + pageSize
+	if end > total {
+		end = total
+	}
+	return all[start:end], total, nil
+}
+
 func (m *memStore) GetFulfillmentOrder(_ context.Context, id string) (*FulfillmentOrder, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -653,4 +675,26 @@ func TestRejectFulfillmentOrder(t *testing.T) {
 	if err := svc.RejectFulfillmentOrder(context.Background(), foID); !errors.Is(err, ErrInvalidFulfillmentStatus) {
 		t.Fatalf("reject from SHIPPED must fail: %v", err)
 	}
+}
+
+func (m *memStore) ListAllShipments(_ context.Context, status string, page, pageSize int) ([]Shipment, int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	all := make([]Shipment, 0, len(m.shipments))
+	for _, sh := range m.shipments {
+		if status != "" && sh.Status != status {
+			continue
+		}
+		all = append(all, *sh)
+	}
+	total := len(all)
+	start := (page - 1) * pageSize
+	if start > total {
+		start = total
+	}
+	end := start + pageSize
+	if end > total {
+		end = total
+	}
+	return all[start:end], total, nil
 }

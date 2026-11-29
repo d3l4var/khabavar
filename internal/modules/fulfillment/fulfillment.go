@@ -150,6 +150,7 @@ type Store interface {
 	CreateFulfillmentOrder(ctx context.Context, fo FulfillmentOrder) (string, error)
 	GetFulfillmentOrder(ctx context.Context, id string) (*FulfillmentOrder, error)
 	ListFulfillmentOrdersByOrder(ctx context.Context, orderID string) ([]FulfillmentOrder, error)
+	ListAllFulfillmentOrders(ctx context.Context, status string, page, pageSize int) ([]FulfillmentOrder, int, error)
 	UpdateFulfillmentOrderStatus(ctx context.Context, id, status string, now time.Time) error
 
 	CreateFulfillmentItem(ctx context.Context, fi FulfillmentItem) (string, error)
@@ -163,6 +164,7 @@ type Store interface {
 	CreateShipment(ctx context.Context, sh Shipment) (string, error)
 	GetShipment(ctx context.Context, id string) (*Shipment, error)
 	ListShipmentsByFulfillment(ctx context.Context, fulfillmentOrderID string) ([]Shipment, error)
+	ListAllShipments(ctx context.Context, status string, page, pageSize int) ([]Shipment, int, error)
 	UpdateShipmentStatus(ctx context.Context, id, status string, now time.Time) error
 
 	CreateShipmentItem(ctx context.Context, si ShipmentItem) (string, error)
@@ -503,6 +505,38 @@ func (s *Service) ListShipmentsByFulfillment(ctx context.Context, fulfillmentOrd
 		return nil, ErrFulfillmentNotFound
 	}
 	return s.store.ListShipmentsByFulfillment(ctx, fulfillmentOrderID)
+}
+
+// ListFulfillmentItemsByFulfillment exposes the store read the admin detail view needs.
+func (s *Service) ListFulfillmentItemsByFulfillment(ctx context.Context, fulfillmentOrderID string) ([]FulfillmentItem, error) {
+	return s.store.ListFulfillmentItemsByFulfillment(ctx, fulfillmentOrderID)
+}
+
+// ListAllFulfillmentOrders is the admin index: every fulfillment order, optionally one status.
+func (s *Service) ListAllFulfillmentOrders(ctx context.Context, status string, page, pageSize int) ([]FulfillmentOrder, int, error) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 || pageSize > 100 {
+		pageSize = 20
+	}
+	return s.store.ListAllFulfillmentOrders(ctx, status, page, pageSize)
+}
+
+// GetFulfillmentOrderByID is the admin detail view.
+func (s *Service) GetFulfillmentOrderByID(ctx context.Context, id string) (*FulfillmentOrder, error) {
+	return s.store.GetFulfillmentOrder(ctx, id)
+}
+
+// ListAllShipments is the admin index for shipments.
+func (s *Service) ListAllShipments(ctx context.Context, status string, page, pageSize int) ([]Shipment, int, error) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 || pageSize > 100 {
+		pageSize = 20
+	}
+	return s.store.ListAllShipments(ctx, status, page, pageSize)
 }
 
 // ListFulfillmentOrdersByOrder returns all fulfillment orders for a commerce order.

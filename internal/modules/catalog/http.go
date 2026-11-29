@@ -126,6 +126,19 @@ var _ = clientIP // reserved for audit wiring in the admin write endpoints (P5b)
 
 // SearchProductsHandler serves GET /api/v1/products/search — storefront product
 // search with full-text query + category/sleep-relevance filters (R-07 §catalog/search).
+// AdminListCategoriesHandler serves GET /api/v1/admin/categories. The storefront tree exists;
+// the panel needs the same list behind a permission, to offer a category picker.
+func AdminListCategoriesHandler(svc *Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		tree, err := svc.CategoryTree(r.Context())
+		if err != nil {
+			writeCatalogErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"data": tree})
+	}
+}
+
 func SearchProductsHandler(svc *Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()

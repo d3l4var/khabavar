@@ -33,6 +33,42 @@ func (s *DBStore) CreateSupplier(ctx context.Context, sup Supplier) (string, err
 	return id, err
 }
 
+func (s *DBStore) ListSuppliers(ctx context.Context, status string, page, pageSize int) ([]Supplier, int, error) {
+	var total int
+	if err := s.pool.QueryRow(ctx,
+		`SELECT count(*) FROM suppliers WHERE ($1 = '' OR status = $1)`, status).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, name, supplier_type, registration_number, contact_name,
+		        phone, email, address, website, status, created_at, updated_at
+		   FROM suppliers WHERE ($1 = '' OR status = $1)
+		  ORDER BY created_at DESC LIMIT $2 OFFSET $3`,
+		status, pageSize, (page-1)*pageSize)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := make([]Supplier, 0, pageSize)
+	for rows.Next() {
+		var sup Supplier
+		var sType, regNo, contact, phone, email, addr, website pgtype.Text
+		if err := rows.Scan(&sup.ID, &sup.Name, &sType, &regNo, &contact, &phone, &email, &addr,
+			&website, &sup.Status, &sup.CreatedAt, &sup.UpdatedAt); err != nil {
+			return nil, 0, err
+		}
+		sup.SupplierType = textOr(sType)
+		sup.RegistrationNumber = textOr(regNo)
+		sup.ContactName = textOr(contact)
+		sup.Phone = textOr(phone)
+		sup.Email = textOr(email)
+		sup.Address = textOr(addr)
+		sup.Website = textOr(website)
+		out = append(out, sup)
+	}
+	return out, total, rows.Err()
+}
+
 func (s *DBStore) GetSupplier(ctx context.Context, id string) (*Supplier, error) {
 	var sup Supplier
 	var sType, regNo, contact, phone, email, addr, website pgtype.Text

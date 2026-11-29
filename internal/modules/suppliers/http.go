@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 )
 
@@ -206,6 +207,39 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// ListSuppliersHandler serves GET /api/v1/admin/suppliers.
+func ListSuppliersHandler(svc *Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		page := atoiDefault(q.Get("page"), 1)
+		size := atoiDefault(q.Get("page_size"), 20)
+		items, total, err := svc.ListSuppliers(r.Context(), q.Get("status"), page, size)
+		if err != nil {
+			writeSupErr(w, http.StatusInternalServerError, "could not list suppliers")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"data": items, "page": page, "page_size": size, "total": total,
+		})
+	}
+}
+
+// GetSupplierHandler serves GET /api/v1/admin/suppliers/{id}.
+func GetSupplierHandler(svc *Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		sup, err := svc.GetSupplierByID(r.Context(), r.PathValue("id"))
+		if err != nil {
+			writeSupErr(w, http.StatusInternalServerError, "could not read supplier")
+			return
+		}
+		if sup == nil {
+			writeSupErr(w, http.StatusNotFound, "supplier_not_found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"data": sup})
+	}
+}
+
 // UpdateSupplierHandler serves PATCH /api/v1/admin/suppliers/{id}. Status is not editable
 // here: it has its own guarded transition.
 func UpdateSupplierHandler(svc *Service) http.HandlerFunc {
@@ -232,4 +266,14 @@ func UpdateSupplierHandler(svc *Service) http.HandlerFunc {
 		}
 		writeJSON(w, http.StatusOK, sup)
 	}
+}
+
+// atoiDefault parses a positive query parameter, falling back to def. A bad value is not an
+// error the caller can act on — it is a default.
+func atoiDefault(s string, def int) int {
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 1 {
+		return def
+	}
+	return n
 }

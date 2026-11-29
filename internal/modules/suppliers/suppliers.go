@@ -152,6 +152,7 @@ type Evaluation struct {
 type Store interface {
 	CreateSupplier(ctx context.Context, s Supplier) (string, error)
 	GetSupplier(ctx context.Context, id string) (*Supplier, error)
+	ListSuppliers(ctx context.Context, status string, page, pageSize int) ([]Supplier, int, error)
 	UpdateSupplierStatus(ctx context.Context, id, status string) error
 
 	CreateSupplierProduct(ctx context.Context, sp SupplierProduct) (string, error)
@@ -210,6 +211,22 @@ func (s *Service) SetNow(f func() time.Time) {
 }
 
 // CreateSupplier persists a new supplier in ACTIVE status.
+// ListSuppliers is the admin index. The status filter runs in SQL so the total matches it.
+func (s *Service) ListSuppliers(ctx context.Context, status string, page, pageSize int) ([]Supplier, int, error) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 || pageSize > 100 {
+		pageSize = 20
+	}
+	return s.store.ListSuppliers(ctx, status, page, pageSize)
+}
+
+// GetSupplierByID is the admin detail view.
+func (s *Service) GetSupplierByID(ctx context.Context, id string) (*Supplier, error) {
+	return s.store.GetSupplier(ctx, id)
+}
+
 func (s *Service) CreateSupplier(ctx context.Context, sup Supplier) (string, error) {
 	if sup.Name == "" {
 		return "", ErrNameRequired

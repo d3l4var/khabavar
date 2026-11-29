@@ -1781,6 +1781,19 @@ paths:
 
   # ───────────────────────── admin — تأمین و موجودی ─────────────────────────
   /admin/suppliers:
+    get:
+      operationId: adminListSuppliers
+      tags: [admin-suppliers]
+      summary: فهرست تأمین‌کنندگان
+      description: مجوز supplier.manage. فیلتر وضعیت در SQL اعمال می‌شود.
+      parameters:
+        - { name: status, in: query, required: false, schema: { type: string } }
+        - { name: page, in: query, required: false, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: page_size, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200": { description: پاسخ موفق }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
     post:
       operationId: postAdminSuppliers
       tags: [admin-supply]
@@ -1800,6 +1813,18 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
 
   /admin/suppliers/{supplierId}:
+    get:
+      operationId: adminGetSupplier
+      tags: [admin-suppliers]
+      summary: جزئیات تأمین‌کننده
+      description: مجوز supplier.manage.
+      parameters:
+        - { name: supplierId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: پاسخ موفق }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
     patch:
       operationId: patchAdminSuppliersSupplierId
       tags: [admin-supply]
@@ -2090,6 +2115,21 @@ paths:
         "201": { description: رویداد ثبت شد }
         "400": { $ref: "#/components/responses/BadRequest" }
 
+  /admin/shipments:
+    get:
+      operationId: adminListShipments
+      tags: [admin-orders]
+      summary: فهرست محموله‌ها
+      description: مجوز order.manage. فیلتر وضعیت در SQL اعمال می‌شود.
+      parameters:
+        - { name: status, in: query, required: false, schema: { type: string } }
+        - { name: page, in: query, required: false, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: page_size, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200": { description: پاسخ موفق }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /admin/return-requests:
     get:
       operationId: getAdminReturnRequests
@@ -2297,21 +2337,19 @@ paths:
           description: مقاله با وضعیت DRAFT
         "400": { $ref: "#/components/responses/BadRequest" }
 
-  /admin/articles/{id}:
+  /admin/articles/{articleId}:
     get:
       operationId: adminGetArticle
       tags: [admin-content]
       summary: جزئیات مقاله با منابع و موضوع‌ها
       description: مجوز content.article.edit. هر وضعیتی، نه فقط PUBLISHED.
       parameters:
-        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: articleId, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
         "200": { description: پاسخ موفق }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-
-  /admin/articles/{articleId}:
     patch:
       operationId: patchAdminArticlesArticleId
       tags: [admin-content]
@@ -3138,6 +3176,15 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
 
   /admin/categories:
+    get:
+      operationId: adminListCategories
+      tags: [admin-catalog]
+      summary: درخت دسته‌بندی‌ها برای پنل
+      description: مجوز catalog.attribute.manage. همان درختی که ویترین می‌بیند، پشت مجوز.
+      responses:
+        "200": { description: پاسخ موفق }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
     post:
       operationId: postAdminCategories
       tags: [misc]
@@ -3151,6 +3198,19 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
 
   /admin/fulfillment-orders:
+    get:
+      operationId: adminListFulfillmentOrders
+      tags: [admin-orders]
+      summary: فهرست سفارش‌های ارسال
+      description: مجوز order.manage. فیلتر وضعیت در SQL اعمال می‌شود.
+      parameters:
+        - { name: status, in: query, required: false, schema: { type: string } }
+        - { name: page, in: query, required: false, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: page_size, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200": { description: پاسخ موفق }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
     post:
       operationId: postAdminFulfillmentorders
       tags: [fulfillment]
@@ -3163,6 +3223,19 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /admin/fulfillment-orders/{id}:
+    get:
+      operationId: adminGetFulfillmentOrder
+      tags: [admin-orders]
+      summary: جزئیات سفارش ارسال با اقلام و محموله‌ها
+      description: مجوز order.manage.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: پاسخ موفق }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /admin/fulfillment-orders/{id}/cancel:
     post:
       operationId: postAdminFulfillmentordersIdCancel
