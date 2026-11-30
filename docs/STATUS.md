@@ -182,8 +182,8 @@ fulfillment-orders، shipments) `400 {"code":"unknown_status"}` می‌دهند.
 می‌ماند — رفتار امن، ولی پرداخت واقعی کار نمی‌کند تا کلید تنظیم شود.
 
 ### ۶.۴ چهار سؤال ADR معماری B2B
-ADR §۹ چهار سؤال برای مالک دارد (کانال اول، buffer oversell، اشتراک جدول `orders`، قیمت
-per-channel). هنوز issue ندارند و می‌توانند گم شوند.
+ADR §۹ چهار سؤال برای مالک دارد و هر چهار حالا issue دارند با برچسب `decision-needed`:
+#۱ کانال اول · #۲ buffer موجودی · #۳ جدول سفارش کانال · #۴ قیمت per-channel.
 
 ### ۶.۵ ماژول integration (۵.۲/۵.۳)
 ADR نوشته شد؛ کد ماژول و feed/webhook عمومی هنوز نه.
