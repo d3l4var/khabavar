@@ -10,6 +10,9 @@ package content
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -85,5 +88,50 @@ func TestPG_GetTopicBySlug(t *testing.T) {
 	}
 	if missing != nil {
 		t.Fatalf("a missing slug must be nil, got %+v", missing)
+	}
+}
+
+// TestPG_AdminListArticlesStatusFilter drives the handler, not the store: an unknown
+// status used to read as "no rows", so an editor who typed REVIEW (the real value is
+// IN_REVIEW) saw an empty page and no error to explain it.
+func TestPG_AdminListArticlesStatusFilter(t *testing.T) {
+	_, svc, _ := setupContent(t)
+	ctx := context.Background()
+	if _, err := svc.CreateArticle(ctx, Article{Title: "پیش‌نویس", Slug: "filter-draft", Body: "x", Language: "fa", Status: "DRAFT"}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	call := func(q string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/admin/articles?"+q, nil)
+		rec := httptest.NewRecorder()
+		AdminListArticlesHandler(svc)(rec, r)
+		return rec
+	}
+
+	rec := call("status=REVIEW")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("body is not JSON: %v", err)
+	}
+	if body["code"] != "unknown_status" {
+		t.Fatalf("code = %v, want unknown_status (a client branches on code, not on text)", body["code"])
+	}
+
+	if rec := call("status=DRAFT"); rec.Code != http.StatusOK {
+		t.Fatalf("real status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec := call(""); rec.Code != http.StatusOK {
+		t.Fatalf("no filter = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// The paging rule is shared now; this pins that this handler actually uses it.
+	var page struct {
+		PageSize int `json:"page_size"`
+	}
+	_ = json.Unmarshal(call("page_size=5000").Body.Bytes(), &page)
+	if page.PageSize != 100 {
+		t.Fatalf("page_size = %d, want the ceiling 100", page.PageSize)
 	}
 }

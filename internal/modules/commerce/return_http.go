@@ -3,8 +3,8 @@ package commerce
 import (
 	"encoding/json"
 	"errors"
+	"github.com/khabavar/khabavar/internal/modules/shared"
 	"net/http"
-	"strconv"
 	"strings"
 )
 
@@ -89,8 +89,7 @@ func ListReturnsHandler(svc *Service) http.HandlerFunc {
 			writeJSON(w, http.StatusBadRequest, errorResponse{Error: "unknown status: " + status, Code: "invalid_status"})
 			return
 		}
-		page := parsePageParam(q.Get("page"), 1)
-		pageSize := parsePageParam(q.Get("page_size"), 20)
+		page, pageSize := shared.PageParams(r)
 		items, total, err := svc.ListReturns(r.Context(), status, page, pageSize)
 		if err != nil {
 			writeError(w, err)
@@ -109,17 +108,6 @@ func isReturnStatus(s string) bool {
 		return true
 	}
 	return false
-}
-
-func parsePageParam(v string, def int) int {
-	n, err := strconv.Atoi(v)
-	if err != nil || n < 1 {
-		return def
-	}
-	if n > 100 {
-		return 100
-	}
-	return n
 }
 
 // RefundReturnHandler serves POST /api/v1/admin/return-requests/{id}/refund. The amount is

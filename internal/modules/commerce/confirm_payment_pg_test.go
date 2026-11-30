@@ -88,7 +88,8 @@ func TestPG_ListOrdersHandler(t *testing.T) {
 	}
 
 	h := ListOrdersHandler(NewOrderListStore(pool))
-	// Nonsense paging must fall back to sane defaults instead of erroring.
+	// Nonsense paging must fall back to sane defaults instead of erroring; a number
+	// above the ceiling is clamped to it (shared.PageParams).
 	r := httptest.NewRequest(http.MethodGet, "/api/v1/admin/orders?page=0&page_size=9999", nil)
 	rec := httptest.NewRecorder()
 	h(rec, r)
@@ -104,8 +105,8 @@ func TestPG_ListOrdersHandler(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if out.Page != 1 || out.PageSize != 20 {
-		t.Fatalf("paging = %d/%d, want 1/20", out.Page, out.PageSize)
+	if out.Page != 1 || out.PageSize != 100 {
+		t.Fatalf("paging = %d/%d, want 1/100 (page 0 falls back, 9999 is clamped)", out.Page, out.PageSize)
 	}
 	if out.Total < 2 || len(out.Data) < 2 {
 		t.Fatalf("orders = %d total %d, want at least 2", len(out.Data), out.Total)

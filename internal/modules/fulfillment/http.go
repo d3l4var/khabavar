@@ -7,9 +7,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/khabavar/khabavar/internal/modules/shared"
 	"io"
 	"net/http"
-	"strconv"
 	"time"
 )
 
@@ -212,16 +212,38 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// validFulfillmentStatus and validShipmentStatus are the closed sets a status filter
+// may name. A value outside them is a client mistake, not an empty page — the same
+// rule the article list applies to its editorial statuses.
+func validFulfillmentStatus(s string) bool {
+	switch s {
+	case FulfillmentPending, FulfillmentConfirmed, FulfillmentProcessing, FulfillmentReady,
+		FulfillmentShipped, FulfillmentDelivered, FulfillmentCancelled, FulfillmentRejected:
+		return true
+	}
+	return false
+}
+
+func validShipmentStatus(s string) bool {
+	switch s {
+	case ShipmentLabelCreated, ShipmentInTransit, ShipmentOutForDelivery,
+		ShipmentDelivered, ShipmentFailed, ShipmentReturned:
+		return true
+	}
+	return false
+}
+
 // ListFulfillmentOrdersHandler serves GET /api/v1/admin/fulfillment-orders.
 func ListFulfillmentOrdersHandler(svc *Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		page := atoiDefault(q.Get("page"), 1)
-		size := atoiDefault(q.Get("page_size"), 20)
-		if size > 100 {
-			size = 100 // echo the size actually used
+		page, size := shared.PageParams(r)
+		status := q.Get("status")
+		if status != "" && !validFulfillmentStatus(status) {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unknown fulfillment status", "code": "unknown_status"})
+			return
 		}
-		items, total, err := svc.ListAllFulfillmentOrders(r.Context(), q.Get("status"), page, size)
+		items, total, err := svc.ListAllFulfillmentOrders(r.Context(), status, page, size)
 		if err != nil {
 			writeFulErr(w, http.StatusInternalServerError, "could not list fulfillment orders")
 			return
@@ -254,12 +276,13 @@ func GetFulfillmentOrderHandler(svc *Service) http.HandlerFunc {
 func ListShipmentsHandler(svc *Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		page := atoiDefault(q.Get("page"), 1)
-		size := atoiDefault(q.Get("page_size"), 20)
-		if size > 100 {
-			size = 100 // echo the size actually used
+		page, size := shared.PageParams(r)
+		status := q.Get("status")
+		if status != "" && !validShipmentStatus(status) {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unknown shipment status", "code": "unknown_status"})
+			return
 		}
-		items, total, err := svc.ListAllShipments(r.Context(), q.Get("status"), page, size)
+		items, total, err := svc.ListAllShipments(r.Context(), status, page, size)
 		if err != nil {
 			writeFulErr(w, http.StatusInternalServerError, "could not list shipments")
 			return
@@ -332,13 +355,4 @@ func CreateOrderFulfillmentHandler(svc *Service) http.HandlerFunc {
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{"id": id, "order_id": orderID})
 	}
-}
-
-// atoiDefault parses a positive query parameter, falling back to def.
-func atoiDefault(s string, def int) int {
-	n, err := strconv.Atoi(s)
-	if err != nil || n < 1 {
-		return def
-	}
-	return n
 }

@@ -5,8 +5,8 @@ package commerce
 import (
 	"context"
 	"encoding/json"
+	"github.com/khabavar/khabavar/internal/modules/shared"
 	"net/http"
-	"strconv"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -74,14 +74,7 @@ func (s *OrderListStore) List(ctx context.Context, status, q string, page, pageS
 // ListOrdersHandler serves GET /api/v1/admin/orders (order.view).
 func ListOrdersHandler(s *OrderListStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
-		if page < 1 {
-			page = 1
-		}
-		size, _ := strconv.Atoi(r.URL.Query().Get("page_size"))
-		if size < 1 || size > 100 {
-			size = 20
-		}
+		page, size := shared.PageParams(r)
 		orders, total, err := s.List(r.Context(), r.URL.Query().Get("status"), r.URL.Query().Get("q"), page, size)
 		if err != nil {
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")

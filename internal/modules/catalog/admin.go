@@ -378,8 +378,7 @@ func (s *AdminListStore) List(ctx context.Context, status, q string, page, pageS
 // ListProductsHandler serves GET /api/v1/admin/products (catalog.product.view).
 func ListProductsHandler(s *AdminListStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		page := parsePositiveInt(r.URL.Query().Get("page"), 1)
-		size := parsePositiveInt(r.URL.Query().Get("page_size"), 20)
+		page, size := shared.PageParams(r)
 		if size > 100 {
 			size = 100
 		}

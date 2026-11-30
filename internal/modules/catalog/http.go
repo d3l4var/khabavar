@@ -5,8 +5,8 @@ package catalog
 import (
 	"encoding/json"
 	"errors"
+	"github.com/khabavar/khabavar/internal/modules/shared"
 	"net/http"
-	"strconv"
 	"strings"
 )
 
@@ -54,8 +54,7 @@ func ListProductsByCategoryHandler(svc *Service) http.HandlerFunc {
 			writeCatalogErr(w, ErrCategoryNotFound)
 			return
 		}
-		page := parsePositiveInt(r.URL.Query().Get("page"), 1)
-		pageSize := parsePositiveInt(r.URL.Query().Get("page_size"), 20)
+		page, pageSize := shared.PageParams(r)
 		prods, total, err := svc.ListPublishedByCategory(r.Context(), categoryID, page, pageSize)
 		if err != nil {
 			writeCatalogErr(w, err)
@@ -68,17 +67,6 @@ func ListProductsByCategoryHandler(svc *Service) http.HandlerFunc {
 			"total":     total,
 		})
 	}
-}
-
-func parsePositiveInt(s string, def int) int {
-	if s == "" {
-		return def
-	}
-	n, err := strconv.Atoi(s)
-	if err != nil || n < 1 {
-		return def
-	}
-	return n
 }
 
 func writeCatalogErr(w http.ResponseWriter, err error) {
@@ -142,6 +130,7 @@ func AdminListCategoriesHandler(svc *Service) http.HandlerFunc {
 func SearchProductsHandler(svc *Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
+		page, pageSize := shared.PageParams(r)
 		f := SearchFilter{
 			Query:          q.Get("q"),
 			CategoryID:     q.Get("category_id"),
@@ -150,8 +139,8 @@ func SearchProductsHandler(svc *Service) http.HandlerFunc {
 			Sort:           q.Get("sort"),
 			SleepRelevance: q.Get("sleep_relevance"),
 			Status:         ProductPublished, // storefront always searches published
-			Page:           parsePositiveInt(q.Get("page"), 1),
-			PageSize:       parsePositiveInt(q.Get("page_size"), 20),
+			Page:           page,
+			PageSize:       pageSize,
 		}
 		results, total, err := svc.SearchProducts(r.Context(), f)
 		if err != nil {

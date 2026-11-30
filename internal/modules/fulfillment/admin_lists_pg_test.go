@@ -9,6 +9,10 @@ package fulfillment
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"testing"
 )
 
@@ -96,5 +100,51 @@ func TestPG_ListAllShipments(t *testing.T) {
 	}
 	if n != 0 || len(none) != 0 {
 		t.Fatalf("a status with no rows must report zero: total=%d len=%d", n, len(none))
+	}
+}
+
+// TestPG_ListHandlersRejectUnknownStatus: the status filter on both indexes is a closed
+// set, and the check runs before the query — so it cannot be mistaken for "nothing
+// matched", and it costs no rows.
+func TestPG_ListHandlersRejectUnknownStatus(t *testing.T) {
+	_, svc, _ := setupFulfillment(t)
+	cases := []struct {
+		name string
+		h    http.HandlerFunc
+		path string
+		bad  string
+		good string
+	}{
+		{"fulfillment orders", ListFulfillmentOrdersHandler(svc), "/api/v1/admin/fulfillment-orders", "PENDNG", FulfillmentPending},
+		{"shipments", ListShipmentsHandler(svc), "/api/v1/admin/shipments", "IN_TRANSIT ", ShipmentInTransit},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			get := func(q string) *httptest.ResponseRecorder {
+				r := httptest.NewRequest(http.MethodGet, c.path+"?"+q, nil)
+				rec := httptest.NewRecorder()
+				c.h(rec, r)
+				return rec
+			}
+			rec := get("status=" + url.QueryEscape(c.bad))
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("unknown status %q = %d, want 400: %s", c.bad, rec.Code, rec.Body.String())
+			}
+			var body map[string]any
+			_ = json.Unmarshal(rec.Body.Bytes(), &body)
+			if body["code"] != "unknown_status" {
+				t.Fatalf("code = %v, want unknown_status", body["code"])
+			}
+			if rec := get("status=" + c.good); rec.Code != http.StatusOK {
+				t.Fatalf("real status = %d: %s", rec.Code, rec.Body.String())
+			}
+			var page struct {
+				PageSize int `json:"page_size"`
+			}
+			_ = json.Unmarshal(get("page_size=5000").Body.Bytes(), &page)
+			if page.PageSize != 100 {
+				t.Fatalf("page_size = %d, want the ceiling 100", page.PageSize)
+			}
+		})
 	}
 }

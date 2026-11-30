@@ -8,6 +8,9 @@ package suppliers
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -61,5 +64,43 @@ func TestPG_ListSuppliersFilter(t *testing.T) {
 	}
 	if len(page2) != 1 {
 		t.Fatalf("page 2 of 2 at size 1 must hold one row, got %d", len(page2))
+	}
+}
+
+// TestPG_ListSuppliersHandlerRejectsUnknownStatus: the filter is a closed set, and a
+// value outside it is a client mistake. Before this, ?status=ACTVE answered 200 with an
+// empty page, which reads as "no suppliers" rather than "you typed it wrong".
+func TestPG_ListSuppliersHandlerRejectsUnknownStatus(t *testing.T) {
+	_, svc, _ := setupSuppliers(t)
+	ctx := context.Background()
+	if _, err := svc.CreateSupplier(ctx, Supplier{Name: "فعال", SupplierType: "MANUFACTURER"}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	call := func(q string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/admin/suppliers?"+q, nil)
+		rec := httptest.NewRecorder()
+		ListSuppliersHandler(svc)(rec, r)
+		return rec
+	}
+
+	rec := call("status=ACTVE")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown status = %d, want 400: %s", rec.Code, rec.Body.String())
+	}
+	var body map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if body["code"] != "unknown_status" {
+		t.Fatalf("code = %v, want unknown_status", body["code"])
+	}
+	if rec := call("status=ACTIVE"); rec.Code != http.StatusOK {
+		t.Fatalf("real status = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var page struct {
+		PageSize int `json:"page_size"`
+	}
+	_ = json.Unmarshal(call("page_size=5000").Body.Bytes(), &page)
+	if page.PageSize != 100 {
+		t.Fatalf("page_size = %d, want the ceiling 100", page.PageSize)
 	}
 }

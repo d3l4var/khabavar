@@ -127,14 +127,16 @@ func TestPG_ListOrdersHandlerPaging(t *testing.T) {
 	if rec := get("q=000801"); rec.Code != http.StatusOK {
 		t.Fatalf("q filter = %d", rec.Code)
 	}
-	// Nonsense paging falls back to the defaults, and page_size is capped at 100.
+	// Nonsense paging falls back to the defaults; a number above the ceiling is clamped
+	// to it. Both rules live in shared.PageParams — this test used to pin 20 for
+	// page_size=5000 while the catalog list pinned 100 for the same request.
 	_ = json.Unmarshal(get("page=abc&page_size=xyz").Body.Bytes(), &out)
 	if out.Page != 1 || out.PageSize != 20 {
 		t.Fatalf("paging fallback = %+v", out)
 	}
 	_ = json.Unmarshal(get("page_size=5000").Body.Bytes(), &out)
-	if out.PageSize != 20 {
-		t.Fatalf("page_size cap = %d, want 20 (out-of-range falls back)", out.PageSize)
+	if out.PageSize != 100 {
+		t.Fatalf("page_size cap = %d, want the ceiling 100", out.PageSize)
 	}
 
 	// The 500 arm: a closed pool makes the query fail.

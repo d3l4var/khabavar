@@ -9,7 +9,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strconv"
 
 	"github.com/khabavar/khabavar/internal/modules/shared"
 )
@@ -33,14 +32,10 @@ func ListTopicsHandler(svc *Service) http.HandlerFunc {
 func AdminListArticlesHandler(svc *Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		page := parsePositiveInt(q.Get("page"), 1)
-		pageSize := parsePositiveInt(q.Get("page_size"), 20)
-		if pageSize > 100 {
-			pageSize = 100 // echo the size actually used, not the one requested
-		}
+		page, pageSize := shared.PageParams(r)
 		status := q.Get("status")
 		if status != "" && !validArticleStatus(status) {
-			writeContentErr(w, http.StatusBadRequest, "unknown_status")
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unknown status filter", "code": "unknown_status"})
 			return
 		}
 		articles, total, err := svc.ListAllArticles(r.Context(), status, page, pageSize)
@@ -119,8 +114,7 @@ func CreateTopicHandler(svc *Service) http.HandlerFunc {
 // ListPublishedArticlesHandler serves GET /api/v1/articles — paginated published articles.
 func ListPublishedArticlesHandler(svc *Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		page := parsePositiveInt(r.URL.Query().Get("page"), 1)
-		pageSize := parsePositiveInt(r.URL.Query().Get("page_size"), 20)
+		page, pageSize := shared.PageParams(r)
 		// ?topic=<topic id> is the internal form; the contract names it topic_slug, so both
 		// are accepted: the id narrows by id, the slug resolves server-side.
 		topicID := r.URL.Query().Get("topic")
@@ -372,17 +366,6 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
-}
-
-func parsePositiveInt(s string, def int) int {
-	if s == "" {
-		return def
-	}
-	n, err := strconv.Atoi(s)
-	if err != nil || n < 1 {
-		return def
-	}
-	return n
 }
 
 // UpdateArticleHandler serves PATCH /api/v1/admin/articles/{id}. Status is not editable

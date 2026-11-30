@@ -7,8 +7,8 @@ package ecosystem
 import (
 	"encoding/json"
 	"errors"
+	"github.com/khabavar/khabavar/internal/modules/shared"
 	"net/http"
-	"strconv"
 )
 
 // SearchHandler serves the unified search. Query parameters: q (required),
@@ -17,8 +17,7 @@ import (
 func SearchHandler(svc *Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query().Get("q")
-		page := atoiDefault(r.URL.Query().Get("page"), 1)
-		pageSize := atoiDefault(r.URL.Query().Get("page_size"), 10)
+		page, pageSize := shared.PageParamsWith(r, 10)
 		results, productTotal, articleTotal, err := svc.UnifiedSearch(r.Context(), SearchQuery{
 			Query: q, Page: page, PageSize: pageSize,
 		})
@@ -47,17 +46,6 @@ func NavigationHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"items": Navigation()})
 	}
-}
-
-func atoiDefault(s string, def int) int {
-	if s == "" {
-		return def
-	}
-	n, err := strconv.Atoi(s)
-	if err != nil {
-		return def
-	}
-	return n
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

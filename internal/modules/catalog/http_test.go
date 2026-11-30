@@ -155,11 +155,22 @@ func TestListProductsByCategoryHandler_DefaultsPageParams(t *testing.T) {
 	}
 }
 
-func TestParsePositiveInt(t *testing.T) {
-	cases := map[string]int{"": 7, "0": 7, "-1": 7, "abc": 7, "3": 3, "100": 100}
-	for in, want := range cases {
-		if got := parsePositiveInt(in, 7); got != want {
-			t.Errorf("parsePositiveInt(%q)=%d want %d", in, got, want)
-		}
+// TestListProductsByCategoryHandler_ClampsPageSize: the contract caps page_size at
+// 100. This handler used to pass the client's number straight into LIMIT, so
+// page_size=5000 asked Postgres for 5000 rows. The rule now lives in
+// shared.PageParams; this pins that this handler actually calls it.
+func TestListProductsByCategoryHandler_ClampsPageSize(t *testing.T) {
+	svc, catID, _ := seedStore(t)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/categories/"+catID+"/products?page_size=5000", nil)
+	req.SetPathValue("id", catID)
+	rec := httptest.NewRecorder()
+	ListProductsByCategoryHandler(svc).ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d", rec.Code)
+	}
+	var body map[string]any
+	json.Unmarshal(rec.Body.Bytes(), &body)
+	if body["page_size"].(float64) != 100 {
+		t.Fatalf("page_size=%v, want the ceiling 100", body["page_size"])
 	}
 }

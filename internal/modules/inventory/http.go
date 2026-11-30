@@ -187,6 +187,9 @@ func ListMovementsHandler(svc *Service) http.HandlerFunc {
 		wid := r.PathValue("wid")
 		vid := r.PathValue("vid")
 		limit := parsePositiveInt(r.URL.Query().Get("limit"), 50)
+		if limit > shared.MaxPageSize {
+			limit = shared.MaxPageSize // same ceiling as page_size: ?limit=100000 is not a page
+		}
 		movs, err := svc.ListMovements(r.Context(), wid, vid, limit)
 		if err != nil {
 			writeInvSvcErr(w, err)

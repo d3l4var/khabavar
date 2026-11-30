@@ -5,8 +5,8 @@ package audit
 import (
 	"context"
 	"encoding/json"
+	"github.com/khabavar/khabavar/internal/modules/shared"
 	"net/http"
-	"strconv"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -83,14 +83,7 @@ func (s *ListStore) List(ctx context.Context, action, actorID, from, to string, 
 // ListHandler serves GET /api/v1/admin/audit-logs (audit.read).
 func ListHandler(s *ListStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
-		if page < 1 {
-			page = 1
-		}
-		size, _ := strconv.Atoi(r.URL.Query().Get("page_size"))
-		if size < 1 || size > 100 {
-			size = 20
-		}
+		page, size := shared.PageParams(r)
 		entries, total, err := s.List(r.Context(),
 			r.URL.Query().Get("action"), r.URL.Query().Get("actor_id"),
 			r.URL.Query().Get("from"), r.URL.Query().Get("to"), page, size)

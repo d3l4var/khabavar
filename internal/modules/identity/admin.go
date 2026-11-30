@@ -10,8 +10,8 @@ package identity
 import (
 	"context"
 	"encoding/json"
+	"github.com/khabavar/khabavar/internal/modules/shared"
 	"net/http"
-	"strconv"
 
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -131,7 +131,7 @@ func (s *AdminStore) ListPermissions(ctx context.Context) ([]Permission, error) 
 // AdminUsersHandler serves GET /api/v1/admin/users.
 func AdminUsersHandler(s *AdminStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		page, size := pageParams(r)
+		page, size := shared.PageParams(r)
 		users, total, err := s.ListAdminUsers(r.Context(), page, size)
 		if err != nil {
 			writeAdminErr(w, err)
@@ -171,19 +171,6 @@ func textOr(t pgtype.Text) string {
 		return t.String
 	}
 	return ""
-}
-
-// pageParams clamps page/page_size to the contract defaults (page_size 20, max 100).
-func pageParams(r *http.Request) (int, int) {
-	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
-	if page < 1 {
-		page = 1
-	}
-	size, _ := strconv.Atoi(r.URL.Query().Get("page_size"))
-	if size < 1 || size > 100 {
-		size = 20
-	}
-	return page, size
 }
 
 // writeAdminErr never leaks driver detail to a client.

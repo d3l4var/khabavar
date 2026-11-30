@@ -16,7 +16,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -185,7 +184,7 @@ func (s *AdminStore) ListReservations(ctx context.Context, status string, expire
 // ListStockHandler serves GET /api/v1/admin/stock.
 func ListStockHandler(s *AdminStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		page, size := pageParams(r)
+		page, size := shared.PageParams(r)
 		items, total, err := s.ListStock(r.Context(),
 			r.URL.Query().Get("warehouse_id"), r.URL.Query().Get("q"), page, size)
 		if err != nil {
@@ -199,7 +198,7 @@ func ListStockHandler(s *AdminStore) http.HandlerFunc {
 // ListReservationsHandler serves GET /api/v1/admin/reservations.
 func ListReservationsHandler(s *AdminStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		page, size := pageParams(r)
+		page, size := shared.PageParams(r)
 		var expiresBefore *time.Time
 		if raw := r.URL.Query().Get("expires_before"); raw != "" {
 			t, err := time.Parse(time.RFC3339, raw)
@@ -278,19 +277,6 @@ func writeMovementErr(w http.ResponseWriter, err error) {
 	}
 }
 
-// pageParams clamps page/page_size to the contract defaults (page_size 20, max 100).
-func pageParams(r *http.Request) (int, int) {
-	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
-	if page < 1 {
-		page = 1
-	}
-	size, _ := strconv.Atoi(r.URL.Query().Get("page_size"))
-	if size < 1 || size > 100 {
-		size = 20
-	}
-	return page, size
-}
-
 // pageInfo builds the contract's PageInfo envelope.
 func pageInfo(page, size, total int) map[string]any {
 	pages := 0
@@ -360,7 +346,7 @@ func (s *AdminStore) ListWarehouses(ctx context.Context, status, q string, page,
 // ListWarehousesHandler serves GET /api/v1/admin/warehouses (inventory.manage).
 func ListWarehousesHandler(s *AdminStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		page, size := pageParams(r)
+		page, size := shared.PageParams(r)
 		items, total, err := s.ListWarehouses(r.Context(),
 			r.URL.Query().Get("status"), r.URL.Query().Get("q"), page, size)
 		if err != nil {

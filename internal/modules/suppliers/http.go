@@ -7,8 +7,8 @@ package suppliers
 import (
 	"encoding/json"
 	"errors"
+	"github.com/khabavar/khabavar/internal/modules/shared"
 	"net/http"
-	"strconv"
 	"time"
 )
 
@@ -207,16 +207,28 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// validSupplierStatus is the closed set a status filter may name. A value outside it
+// is a client mistake, not an empty page: the panel builds its filter from these four
+// constants, so anything else is a typo the operator needs told about.
+func validSupplierStatus(s string) bool {
+	switch s {
+	case SupplierActive, SupplierProbation, SupplierSuspended, SupplierRetired:
+		return true
+	}
+	return false
+}
+
 // ListSuppliersHandler serves GET /api/v1/admin/suppliers.
 func ListSuppliersHandler(svc *Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		page := atoiDefault(q.Get("page"), 1)
-		size := atoiDefault(q.Get("page_size"), 20)
-		if size > 100 {
-			size = 100 // echo the size actually used
+		page, size := shared.PageParams(r)
+		status := q.Get("status")
+		if status != "" && !validSupplierStatus(status) {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "unknown supplier status", "code": "unknown_status"})
+			return
 		}
-		items, total, err := svc.ListSuppliers(r.Context(), q.Get("status"), page, size)
+		items, total, err := svc.ListSuppliers(r.Context(), status, page, size)
 		if err != nil {
 			writeSupErr(w, http.StatusInternalServerError, "could not list suppliers")
 			return
@@ -269,14 +281,4 @@ func UpdateSupplierHandler(svc *Service) http.HandlerFunc {
 		}
 		writeJSON(w, http.StatusOK, sup)
 	}
-}
-
-// atoiDefault parses a positive query parameter, falling back to def. A bad value is not an
-// error the caller can act on — it is a default.
-func atoiDefault(s string, def int) int {
-	n, err := strconv.Atoi(s)
-	if err != nil || n < 1 {
-		return def
-	}
-	return n
 }
