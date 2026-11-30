@@ -4192,3 +4192,49 @@ npm run build --workspace admin   ✓ built in 2.93s
 ### گیت
 
 `scripts/a11y-routes.json` همان ۲۰ مسیر قبلی را می‌سنجد؛ صفحهٔ جدیدی اضافه نشده که مسیر بخواهد. (صفحه‌های C.۲ مسیرشان را با خودشان اضافه می‌کنند.)
+
+## §۵.۳۲ — [H-003 / C.۲] تأمین‌کنندگان: فهرستی که پنل نمی‌توانست بخواند
+
+**تاریخ:** ۲۰۲۶-۱۱-۳۰
+
+`#/suppliers` تا امروز وجود نداشت. API از مدت‌ها قبل `GET /admin/suppliers` را داشت (H-003 B.1b)، ولی پنل فقط می‌توانست تأمین‌کننده بسازد و بعد هیچ‌وقت آن را نبیند — نه فهرست، نه وضعیت، نه تغییر وضعیت.
+
+### چه ساخته شد
+
+`web/admin/src/screens/SuppliersScreen.tsx` — فهرست با فیلتر وضعیت، فرم ایجاد، و دکمه‌های تغییر وضعیت **فقط برای انتقال‌های مجاز**:
+
+```
+ACTIVE     → PROBATION | SUSPENDED
+PROBATION  → ACTIVE | SUSPENDED
+SUSPENDED  → PROBATION | RETIRED
+RETIRED    → PROBATION
+```
+
+این جدول کپیِ حافظه نیست؛ همان state machine در `suppliers.UpdateSupplierStatus` است. دکمه‌ای که برای وضعیت فعلی مجاز نیست، رندر نمی‌شود — چون درخواستی که API با ۴۰۹ رد می‌کند، نباید در UI قابل کلیک باشد.
+
+### شاهد: شش فراخوانی واقعی، با توکن کارمند
+
+حساب کارمند موقت از `scripts/dev/002_dev_admin.sql` (اعتبارنامهٔ مستند در مخزن، نه حدس) روی دیتابیس dev ساخته شد و توکن گرفته شد:
+
+```
+1) GET  /admin/suppliers?page_size=5            200  {"data":[…]} 
+2) POST /admin/suppliers                        201  id=2a118b94-…
+3) PATCH …/status {"status":"PROBATION"}        200
+4) GET  /admin/suppliers?status=PROBATION       200  total 1 → همان رکورد جدید
+5) GET  /admin/suppliers?status=BOGUS           400  {"code":"unknown_status"}
+6) PATCH …/status {"status":"RETIRED"}          409  {"code":"invalid_status"}
+```
+
+مورد ۵ همان رفعی است که §۵.۲۹ اضافه کرد و این‌جا در مسیر واقعی دیده شد. مورد ۶ دقیقاً چیزی است که UI با پنهان‌کردن دکمه جلوگیری می‌کند — و اگر یک روز کسی جدول انتقال‌ها را در پنل دست بزند، API همچنان می‌گیرد.
+
+### گیت
+
+```
+tsc --noEmit -p admin              پاک
+npm run build --workspace admin     ✓ (196.82 kB)
+a11y با KH_A11Y_TOKEN واقعی         21/21 PASS — از جمله /#/suppliers
+```
+
+مسیر جدید به `scripts/a11y-routes.json` اضافه شد، چون صفحه‌ای که کسی نامش را نبرد، صفحه‌ای است که کسی نگاهش نکرده.
+
+نکته‌ای که ارزش ثبت دارد: بدون توکن، axe روی مسیرهای پنل همان **صفحهٔ لاگین** را می‌سنجد و «PASS» یعنی «صفحهٔ ورود سالم است»، نه «صفحهٔ تأمین‌کنندگان سالم است». با `KH_A11Y_TOKEN` صفحهٔ واقعی رندر و سنجیده شد — و همان اجرا ۲۱ مسیر را پاس کرد.

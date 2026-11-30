@@ -759,3 +759,48 @@ export type Dashboard = {
 export async function getDashboard() {
   return adminRequest<{ data: Dashboard }>('/admin/reports/dashboard')
 }
+
+// ── suppliers (C.2) ───────────────────────────────────────────────────────────
+export type AdminSupplier = {
+  id: string
+  name: string
+  supplier_type: string
+  registration_number: string
+  contact_name: string
+  phone: string
+  email: string
+  address: string
+  website: string
+  status: string
+  created_at: string
+  updated_at: string
+}
+
+export async function adminListSuppliers(status = '', page = 1, pageSize = 20) {
+  return adminRequest<{ data: AdminSupplier[]; total: number; page: number; page_size: number }>(
+    `/admin/suppliers?status=${encodeURIComponent(status)}&page=${page}&page_size=${pageSize}`,
+  )
+}
+
+export async function adminCreateSupplier(body: {
+  name: string
+  supplier_type?: string
+  registration_number?: string
+  contact_name?: string
+  phone?: string
+  email?: string
+  address?: string
+  website?: string
+}) {
+  return adminRequest<{ id: string }>('/admin/suppliers', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+export async function adminSetSupplierStatus(id: string, status: string) {
+  return adminRequest<{ ok: boolean }>(`/admin/suppliers/${encodeURIComponent(id)}/status`, {
+    method: 'PATCH',
+    body: JSON.stringify({ status }),
+  })
+}

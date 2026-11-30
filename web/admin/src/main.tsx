@@ -24,6 +24,7 @@ import { ProductsScreen } from './screens/ProductsScreen'
 import { ReturnsScreen } from './screens/ReturnsScreen'
 import { RolesScreen } from './screens/RolesScreen'
 import { StockScreen } from './screens/StockScreen'
+import { SuppliersScreen } from './screens/SuppliersScreen'
 import { TopicsScreen } from './screens/TopicsScreen'
 import { createRoot } from 'react-dom/client'
 import { ProductDetailScreen } from './ProductDetail'
@@ -34,6 +35,7 @@ const NAV = [
   { label: 'داشبورد', href: '#/dashboard' },
   { label: 'سفارش‌ها', href: '#/orders' },
   { label: 'محصولات', href: '#/products' },
+  { label: 'تأمین‌کنندگان', href: '#/suppliers' },
   { label: 'انبار', href: '#/stock' },
   { label: 'مرجوعی‌ها', href: '#/returns' },
   { label: 'مقالات', href: '#/articles' },
@@ -148,6 +150,9 @@ function App() {
       break
     case 'topics':
       screen = <TopicsScreen />
+      break
+    case 'suppliers':
+      screen = <SuppliersScreen />
       break
     case 'audit':
       screen = <AuditScreen />
