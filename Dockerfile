@@ -32,7 +32,9 @@ COPY web/ ./
 RUN for app in main shop admin magazine; do npm run build --workspace "$app"; done
 
 # ── stage 2: the binary ───────────────────────────────────────────────────────────────────
-FROM ${REGISTRY}golang:1.25-alpine AS build
+# go.mod declares go 1.26.0 and the project builds with 1.27.1 in the dev container; pinning
+# 1.25 here failed at `go mod download` with "go.mod requires go >= 1.26.0".
+FROM ${REGISTRY}golang:1.27-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -52,6 +54,7 @@ COPY --from=web /src/web/shop/dist     /srv/apps/shop
 COPY --from=web /src/web/admin/dist    /srv/apps/admin
 COPY --from=web /src/web/magazine/dist /srv/apps/magazine
 COPY deploy/nginx.conf /etc/nginx/nginx.conf
+COPY deploy/nginx-api.conf /etc/nginx/api.conf
 COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 

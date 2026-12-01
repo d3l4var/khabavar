@@ -4672,3 +4672,28 @@ apply 000016_return_requests: ERROR: relation "return_requests" already exists (
   "migrate: schema and baseline seed applied"   ← هیچ migration‌ای اعمال نشد (no-op)
   ledger=16
 ```
+
+## §۵.۴۲ — [DEP] اپ‌ها API خودشان را از nginx می‌گرفتند و HTML برمی‌گشت
+
+ایمیج ساخته شد (۳۶.۲ مگابایت، زیر سقف ۵۰) و کانتینر بالا آمد، اما اولین درخواست واقعی نشان داد پنل در استقرار **کار نمی‌کرد**:
+
+```
+GET http://127.0.0.1:8080/api/v1/categories   →  200  <title>خواب‌آور</title>
+```
+
+اپ‌ها با `VITE_API_BASE=/api/v1` ساخته می‌شوند — یعنی same-origin، که در استقرار درست است (CORS لازم نمی‌شود) — ولی nginx هیچ proxy برای `/api/` نداشت و `try_files` هر مسیری را به `index.html` می‌داد. هر `fetch` در مرورگر HTML پارس می‌کرد و پنل «خراب» دیده می‌شد، در حالی که API سالم بود. هیچ تست Go و هیچ `tsc` این را نمی‌بیند؛ فقط `curl` روی کانتینرِ واقعی.
+
+رفع: `deploy/nginx-api.conf` که در هر چهار server block include می‌شود و `/api/`، `/oauth/` و `/healthz` را به `127.0.0.1:8099` می‌فرستد (`client_max_body_size 25m` برای آپلود رسانه؛ پیش‌فرض ۱ مگابایت هر تصویر واقعی را رد می‌کرد).
+
+شاهد پس از rebuild:
+
+```
+image size         36.2 MB
+/healthz           200
+storefront /       200
+/api/v1/categories 200  application/json  {"data":[{"id":"57520d6a-…
+/oauth/authorize   400  (هندلر اجرا شد؛ پارامتر کم است — نه 404)
+panel deep link    200  (history fallback)
+login via nginx    200  access_token …
+```
+
