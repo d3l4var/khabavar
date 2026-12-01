@@ -18,6 +18,8 @@ import { ArticleScreen } from './screens/ArticleScreen'
 import { ArticlesScreen } from './screens/ArticlesScreen'
 import { AuditScreen } from './screens/AuditScreen'
 import { DashboardScreen } from './screens/DashboardScreen'
+import { CategoriesScreen } from './screens/CategoriesScreen'
+import { UsersScreen } from './screens/UsersScreen'
 import { FulfillmentScreen } from './screens/FulfillmentScreen'
 import { LoginScreen } from './screens/LoginScreen'
 import { OrdersScreen } from './screens/OrdersScreen'
@@ -39,12 +41,14 @@ const NAV = [
   { label: 'محصولات', href: '#/products' },
   { label: 'تأمین‌کنندگان', href: '#/suppliers' },
   { label: 'قیمت‌گذاری', href: '#/pricing' },
+  { label: 'دسته‌بندی‌ها', href: '#/categories' },
   { label: 'انبار', href: '#/stock' },
   { label: 'مرجوعی‌ها', href: '#/returns' },
   { label: 'ارسال', href: '#/fulfillment' },
   { label: 'مقالات', href: '#/articles' },
   { label: 'موضوعات', href: '#/topics' },
   { label: 'Audit', href: '#/audit' },
+  { label: 'کاربران', href: '#/users' },
   { label: 'نقش‌ها', href: '#/roles' },
 ]
 
@@ -157,6 +161,12 @@ function App() {
       break
     case 'topics':
       screen = <TopicsScreen />
+      break
+    case 'categories':
+      screen = <CategoriesScreen />
+      break
+    case 'users':
+      screen = <UsersScreen />
       break
     case 'pricing':
       screen = <PricingScreen />

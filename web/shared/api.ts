@@ -861,3 +861,71 @@ export async function adminListPendingPriceRecords(page = 1, pageSize = 20) {
     `/admin/price-records/pending?page=${page}&page_size=${pageSize}`,
   )
 }
+
+// ── categories (C.2) ──────────────────────────────────────────────────────────
+export type AdminCategoryNode = {
+  id: string
+  parent_id?: string
+  name: string
+  slug: string
+  description?: string
+  sort_order: number
+  status: string
+  children?: AdminCategoryNode[]
+}
+
+export async function adminListCategories() {
+  return adminRequest<{ data: AdminCategoryNode[] }>('/admin/categories')
+}
+
+export async function adminCreateCategory(body: {
+  name: string
+  slug: string
+  parent_id?: string
+  description?: string
+  sort_order?: number
+}) {
+  return adminRequest<{ id: string }>('/admin/categories', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+// ── staff accounts (C.2) ──────────────────────────────────────────────────────
+export type AdminUserRow = {
+  id: string
+  email: string
+  full_name: string
+  status: string
+  roles: string[]
+}
+
+export async function adminListAdminUsers(page = 1, pageSize = 20) {
+  return adminRequest<{ data: AdminUserRow[]; total: number; page: number; page_size: number }>(
+    `/admin/users?page=${page}&page_size=${pageSize}`,
+  )
+}
+
+export async function adminCreateAdminUser(body: {
+  email: string
+  full_name: string
+  password: string
+  roles?: string[]
+}) {
+  return adminRequest<{ id: string }>('/admin/users', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+// There is no DELETE: an operator who approved a refund has to stay in the audit trail, so a
+// departing account is suspended, never removed.
+export async function adminUpdateAdminUser(
+  id: string,
+  patch: { full_name?: string; status?: string; roles?: string[] },
+) {
+  return adminRequest<{ status: string }>(`/admin/users/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  })
+}

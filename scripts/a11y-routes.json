@@ -30,6 +30,8 @@
         "/#/suppliers",
         "/#/fulfillment",
         "/#/pricing",
+        "/#/categories",
+        "/#/users",
         "/#/audit",
         "/#/roles",
         "/#/articles",
