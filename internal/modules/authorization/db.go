@@ -18,6 +18,9 @@ import (
 // *pgx.Conn both satisfy it.
 type Querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	// Query is what Permissions needs: the menu asks for the whole set at once, not one code
+	// per round trip. *pgxpool.Pool and *pgx.Conn both satisfy this.
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
 // DBChecker resolves permissions from admin_users ⋈ admin_user_roles ⋈

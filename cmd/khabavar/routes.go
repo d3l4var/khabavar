@@ -85,6 +85,11 @@ var adminPermissions = map[string]string{
 	"POST /api/v1/admin/shipments/{id}/events":              "order.manage",
 
 	// ── media (catalog owners) ──
+	// permAuthenticatedOnly: any signed-in staff member. "Who am I and what do I hold" is
+	// the one question a permission check cannot answer for itself, so this route is
+	// mounted at the authentication level — still guarded, still 401 without a token.
+	"GET /api/v1/admin/me": permAuthenticatedOnly,
+
 	"POST /api/v1/admin/media":        "catalog.product.edit",
 	"GET /api/v1/admin/media":         "catalog.product.edit",
 	"DELETE /api/v1/admin/media/{id}": "catalog.product.edit",
@@ -95,15 +100,18 @@ var adminPermissions = map[string]string{
 	"GET /api/v1/admin/reservations":     "inventory.manage",
 
 	// ── catalogue writes (QC-05, R-04) ──
-	"POST /api/v1/admin/products":                     "catalog.product.edit",
-	"GET /api/v1/admin/products":                      "catalog.product.view",
-	"GET /api/v1/admin/products/{productId}":          "catalog.product.view",
-	"PATCH /api/v1/admin/products/{productId}":        "catalog.product.edit",
-	"POST /api/v1/admin/products/{productId}/publish": "catalog.product.publish",
-	"POST /api/v1/admin/products/{productId}/status":  "catalog.product.publish",
-	"POST /api/v1/admin/categories":                   "catalog.attribute.manage",
-	"GET /api/v1/admin/categories":                    "catalog.attribute.manage",
-	"POST /api/v1/admin/variants":                     "catalog.product.edit",
+	"POST /api/v1/admin/products":                               "catalog.product.edit",
+	"GET /api/v1/admin/products":                                "catalog.product.view",
+	"GET /api/v1/admin/products/{productId}":                    "catalog.product.view",
+	"PATCH /api/v1/admin/products/{productId}":                  "catalog.product.edit",
+	"POST /api/v1/admin/products/{productId}/publish":           "catalog.product.publish",
+	"POST /api/v1/admin/products/{productId}/status":            "catalog.product.publish",
+	"POST /api/v1/admin/categories":                             "catalog.attribute.manage",
+	"GET /api/v1/admin/categories":                              "catalog.attribute.manage",
+	"POST /api/v1/admin/variants":                               "catalog.product.edit",
+	"GET /api/v1/admin/products/{productId}/media":              "catalog.product.view",
+	"POST /api/v1/admin/products/{productId}/media":             "catalog.product.edit",
+	"DELETE /api/v1/admin/products/{productId}/media/{mediaId}": "catalog.product.edit",
 
 	// ── pricing writes (R-05) ──
 	"POST /api/v1/admin/variants/{variantId}/cost-records":  "pricing.cost.manage",
@@ -148,6 +156,11 @@ var adminPermissions = map[string]string{
 // seedPermissionCodes is the 24-permission catalogue from 001_seed_baseline.sql
 // (IAM §۳). The RBAC test gate asserts every adminPermissions value is one of these,
 // so a typo cannot silently lock a role out of an endpoint.
+// permAuthenticatedOnly is the one value in adminPermissions that is not a seeded code:
+// it means "any signed-in staff member". TestAdminPermissionsAreSeedCodes allows exactly
+// this value and nothing else, so the table cannot grow a second bypass.
+const permAuthenticatedOnly = "authenticated"
+
 var seedPermissionCodes = []string{
 	"catalog.product.view", "catalog.product.edit", "catalog.product.publish",
 	"catalog.attribute.manage",
@@ -245,6 +258,13 @@ func (a *apiMux) admin(pattern string, h http.Handler) {
 	if !ok || perm == "" {
 		panic(fmt.Sprintf("apiMux.admin: no permission mapped for %q — add it to adminPermissions (IAM §۱)", pattern))
 	}
+	if perm == permAuthenticatedOnly {
+		// Authenticated but not permission-gated: the caller must still present a staff token,
+		// and the actor id still reaches the context. Only /admin/me may use this level.
+		a.mux.Handle(pattern, authorization.Authenticate(a.resolve, withActor(h)))
+		a.mounted[pattern] = perm
+		return
+	}
 	a.mux.Handle(pattern, a.guard(perm, h))
 	a.mounted[pattern] = perm
 }
@@ -289,6 +309,7 @@ type services struct {
 	loginGuard      *identity.AdminLoginGuard
 	oidc            *identity.OIDCService
 	auditor         authorization.Auditor
+	checker         authorization.PermissionLister
 	cfg             config.Config
 	catList         *catalog.AdminListStore
 	idem            commerce.IdempotencyStore
@@ -430,6 +451,7 @@ func mountRoutes(api *apiMux, s services) {
 	api.public("GET /api/v1/fulfillment-orders/{id}/shipments", fulfillment.ListShipmentsByFulfillmentHandler(s.fulfillment))
 
 	// ── media (P5f) ──
+	api.admin("GET /api/v1/admin/me", authorization.MeHandler(s.checker))
 	api.admin("POST /api/v1/admin/media", media.UploadHandler(s.media))
 	api.admin("GET /api/v1/admin/media", media.ListAssetsHandler(s.media))
 	api.public("GET /api/v1/media/{id}", media.GetAssetHandler(s.media))
@@ -479,6 +501,9 @@ func mountRoutes(api *apiMux, s services) {
 	api.admin("POST /api/v1/admin/categories", catalog.CreateCategoryHandler(s.catalog))
 	api.admin("GET /api/v1/admin/categories", catalog.AdminListCategoriesHandler(s.catalog))
 	api.admin("POST /api/v1/admin/variants", catalog.CreateVariantHandler(s.catalog))
+	api.admin("GET /api/v1/admin/products/{productId}/media", catalog.ListProductMediaHandler(s.catalog))
+	api.admin("POST /api/v1/admin/products/{productId}/media", catalog.AttachProductMediaHandler(s.catalog))
+	api.admin("DELETE /api/v1/admin/products/{productId}/media/{mediaId}", catalog.DetachProductMediaHandler(s.catalog))
 
 	// ── pricing writes (R-05) ──
 	api.admin("POST /api/v1/admin/variants/{variantId}/cost-records", pricing.CreateCostRecordHandler(s.pricing))

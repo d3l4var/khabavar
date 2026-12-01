@@ -979,3 +979,48 @@ export async function adminUploadMedia(file: File, mediaType: string, altText: s
 export async function adminDeleteMedia(id: string) {
   return adminRequest<{ ok: boolean }>(`/admin/media/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
+
+// ── who am I (C.3) ────────────────────────────────────────────────────────────
+// The panel decides no permissions itself: this route returns the codes the API's own checker
+// would accept, so the menu and the guard cannot disagree. A screen the operator cannot use is
+// hidden, not disabled — a disabled item still promises a capability that does not exist.
+export async function adminMe() {
+  return adminRequest<{ admin_user_id: string; permissions: string[] }>('/admin/me')
+}
+
+// ── product media (C.2b) ──────────────────────────────────────────────────────
+// The product↔media relation lives in catalog (product_media), not in the media library: the
+// library answers "which files do we have", this answers "which file is this product's".
+export type AdminProductMedia = {
+  id: string
+  product_id: string
+  variant_id?: string
+  media_type: string
+  storage_key: string
+  alt_text?: string
+  sort_order: number
+  created_at: string
+}
+
+export async function adminListProductMedia(productId: string) {
+  return adminRequest<{ data: AdminProductMedia[]; total: number }>(
+    `/admin/products/${encodeURIComponent(productId)}/media`,
+  )
+}
+
+export async function adminAttachProductMedia(
+  productId: string,
+  body: { storage_key: string; media_type?: string; alt_text?: string; sort_order?: number; variant_id?: string },
+) {
+  return adminRequest<{ id: string }>(`/admin/products/${encodeURIComponent(productId)}/media`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+}
+
+export async function adminDetachProductMedia(productId: string, mediaId: string) {
+  return adminRequest<{ detached: string }>(
+    `/admin/products/${encodeURIComponent(productId)}/media/${encodeURIComponent(mediaId)}`,
+    { method: 'DELETE' },
+  )
+}

@@ -6,9 +6,10 @@
 // project found writable but unreadable (audit trail, price approvals, now media), which is why
 // CONTRIBUTING §۷ now says every write needs a matching read.
 //
-// There is no product filter because the schema has no product↔media relation: media_assets is
-// referenced by categories.image_id and brands.logo_id only. Filtering by product would mean
-// inventing a column, not reading one.
+// There is no product filter here, and the reason is a boundary rather than a missing column:
+// the product↔media relation exists (catalog.product_media, since 000002_catalog) but catalog
+// owns that table, and this module may not join a table it does not own (SAD §۴.۲ rule 1).
+// The per-product view is GET /api/v1/admin/products/{id}/media, served by catalog.
 package media
 
 import (

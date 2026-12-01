@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -42,6 +43,20 @@ func TestJSONErrors(t *testing.T) {
 	check(http.MethodGet, "/api/v1/thing", http.StatusMethodNotAllowed, "method_not_allowed")
 	// Unknown path.
 	check(http.MethodGet, "/api/v1/nope", http.StatusNotFound, "not_found")
+
+	// A handler's own JSON 404 must survive: the module code is what a client branches on, and
+	// the mux fallback must not overwrite it with the generic "not_found".
+	mux.HandleFunc("GET /api/v1/gone", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":"not found","code":"product_media_not_found"}`))
+	})
+	r404 := httptest.NewRequest(http.MethodGet, "/api/v1/gone", nil)
+	rec404 := httptest.NewRecorder()
+	h.ServeHTTP(rec404, r404)
+	if rec404.Code != http.StatusNotFound || !strings.Contains(rec404.Body.String(), "product_media_not_found") {
+		t.Fatalf("handler 404 was rewritten: %d %q", rec404.Code, rec404.Body.String())
+	}
 
 	// A normal response passes through unchanged.
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/thing", nil)

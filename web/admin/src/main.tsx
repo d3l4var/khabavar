@@ -1,15 +1,18 @@
 // KHABAVAR — admin panel (admin.khabavar.ir).
 //
 // The API enforces RBAC per route (authorization.Require + the seeded permission
-// matrix), so this app never decides permissions itself: it shows whatever the API
-// allows and surfaces a 403 verbatim. That keeps the single source of truth in the
-// seed (IAM §۱) instead of duplicating the matrix in the client.
+// matrix), so this app never decides permissions itself: it asks GET /admin/me which codes
+// the API's own checker would accept, hides the navigation items it cannot use, and still
+// surfaces a 403 verbatim if one slips through. That keeps the single source of truth in the
+// seed (IAM §۱) instead of duplicating the matrix in the client — the client holds a copy of
+// the answer, never a copy of the rule.
 //
 // Screens live in ./screens (one file each). This module owns the shell: the auth
 // boot, the nav, and the hash router.
 import { useEffect, useMemo, useState } from 'react'
 import { Button, Footer, Header } from '../../shared/components'
 import {
+  adminMe,
   adminToken,
   completeOIDCLogin,
   setAdminToken,
@@ -36,22 +39,55 @@ import { ProductDetailScreen } from './ProductDetail'
 import { ErrorBoundary } from '../../shared/ErrorBoundary'
 import '../../shared/tokens.css'
 
-const NAV = [
-  { label: 'داشبورد', href: '#/dashboard' },
-  { label: 'سفارش‌ها', href: '#/orders' },
-  { label: 'محصولات', href: '#/products' },
-  { label: 'تأمین‌کنندگان', href: '#/suppliers' },
-  { label: 'قیمت‌گذاری', href: '#/pricing' },
-  { label: 'دسته‌بندی‌ها', href: '#/categories' },
-  { label: 'رسانه', href: '#/media' },
-  { label: 'انبار', href: '#/stock' },
-  { label: 'مرجوعی‌ها', href: '#/returns' },
-  { label: 'ارسال', href: '#/fulfillment' },
-  { label: 'مقالات', href: '#/articles' },
-  { label: 'موضوعات', href: '#/topics' },
-  { label: 'Audit', href: '#/audit' },
-  { label: 'کاربران', href: '#/users' },
-  { label: 'نقش‌ها', href: '#/roles' },
+// NAV_GROUPS is the panel's map of capabilities, in the operator's language. Each item names
+// the permission its screen's first request requires — the same code the route guard checks —
+// so an item is hidden exactly when the screen behind it would answer 403.
+//
+// The codes are not decided here: adminMe() returns the set the API's own checker would accept.
+// Keep this table in step with adminPermissions in cmd/khabavar/routes.go; a mismatch shows as
+// a visible link that 403s, which is the failure this table exists to prevent.
+type NavItem = { label: string; href: string; perm: string }
+const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
+  {
+    label: 'فروشگاه',
+    items: [
+      { label: 'داشبورد', href: '#/dashboard', perm: 'reports.view' },
+      { label: 'سفارش‌ها', href: '#/orders', perm: 'order.view' },
+      { label: 'مرجوعی‌ها', href: '#/returns', perm: 'order.view' },
+      { label: 'ارسال', href: '#/fulfillment', perm: 'order.manage' },
+    ],
+  },
+  {
+    label: 'کاتالوگ',
+    items: [
+      { label: 'محصولات', href: '#/products', perm: 'catalog.product.view' },
+      { label: 'دسته‌بندی‌ها', href: '#/categories', perm: 'catalog.attribute.manage' },
+      { label: 'قیمت‌گذاری', href: '#/pricing', perm: 'pricing.cost.manage' },
+      { label: 'رسانه', href: '#/media', perm: 'catalog.product.edit' },
+    ],
+  },
+  {
+    label: 'محتوا',
+    items: [
+      { label: 'مقالات', href: '#/articles', perm: 'content.article.edit' },
+      { label: 'موضوعات', href: '#/topics', perm: 'content.article.edit' },
+    ],
+  },
+  {
+    label: 'تأمین',
+    items: [
+      { label: 'تأمین‌کنندگان', href: '#/suppliers', perm: 'supplier.manage' },
+      { label: 'انبار', href: '#/stock', perm: 'inventory.manage' },
+    ],
+  },
+  {
+    label: 'سیستم',
+    items: [
+      { label: 'کاربران', href: '#/users', perm: 'identity.user.manage' },
+      { label: 'نقش‌ها', href: '#/roles', perm: 'identity.user.manage' },
+      { label: 'Audit', href: '#/audit', perm: 'audit.read' },
+    ],
+  },
 ]
 
 function useHashRoute() {
@@ -110,6 +146,28 @@ function App() {
   const [authed, setAuthed] = useState(() => Boolean(adminToken()))
   const [booting, setBooting] = useState(() => new URL(window.location.href).searchParams.has('code'))
   const [bootError, setBootError] = useState<string | null>(null)
+  // null means "not asked yet". While it is null the menu shows every item: the API is still
+  // the authority, so a failed /admin/me must not hide a capability the operator does hold.
+  const [perms, setPerms] = useState<string[] | null>(null)
+
+  useEffect(() => {
+    if (!authed) return
+    let live = true
+    adminMe()
+      .then((me) => live && setPerms(me.permissions ?? []))
+      .catch(() => live && setPerms(null))
+    return () => {
+      live = false
+    }
+  }, [authed])
+
+  const navGroups = useMemo(() => {
+    const held = perms === null ? null : new Set(perms)
+    return NAV_GROUPS.map((g) => ({
+      label: g.label,
+      items: g.items.filter((it) => held === null || held.has(it.perm)),
+    })).filter((g) => g.items.length > 0)
+  }, [perms])
 
   useEffect(() => {
     if (!booting) return
@@ -191,7 +249,7 @@ function App() {
 
   return (
     <div style={{ minHeight: '100%', display: 'flex', flexDirection: 'column' }}>
-      <Header items={NAV} />
+      <Header items={[]} groups={navGroups} />
       <main style={{ flex: 1 }}>{screen}</main>
       <div style={{ padding: '0 var(--kh-space-4)' }}>
         <Button

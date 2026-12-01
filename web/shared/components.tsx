@@ -152,7 +152,15 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[] = []) {
 
 // ── layout chrome ──
 
-export function Header({ items }: { items: { label: string; href: string }[] }) {
+export function Header({
+  items,
+  groups,
+}: {
+  items: { label: string; href: string }[]
+  // Grouped mode is for the admin panel, where fifteen flat links are not navigable. A group
+  // with no visible item must not render its heading, so the caller filters before passing it.
+  groups?: { label: string; items: { label: string; href: string }[] }[]
+}) {
   return (
     <header
       className="kh-dark"
@@ -172,15 +180,46 @@ export function Header({ items }: { items: { label: string; href: string }[] }) 
           <a href="#/" style={{ fontWeight: 700, color: 'var(--kh-text)', fontSize: 'var(--kh-text-lg)' }}>
             خواب‌آور
           </a>
-          <ul style={{ display: 'flex', gap: 'var(--kh-space-4)', listStyle: 'none', margin: 0, padding: 0, flexWrap: 'wrap' }}>
-            {items.map((it) => (
-              <li key={it.href}>
-                <a href={it.href} style={{ color: 'var(--kh-text-muted)' }}>
-                  {it.label}
-                </a>
-              </li>
-            ))}
-          </ul>
+          {groups && groups.length > 0 ? (
+            <ul
+              aria-label="ناوبری اصلی"
+              style={{ display: 'flex', gap: 'var(--kh-space-5)', listStyle: 'none', margin: 0, padding: 0, flexWrap: 'wrap' }}
+            >
+              {groups.map((g) => (
+                <li key={g.label}>
+                  <span
+                    style={{
+                      display: 'block',
+                      color: 'var(--kh-text-muted)',
+                      fontSize: 'var(--kh-text-xs)',
+                      opacity: 0.75,
+                    }}
+                  >
+                    {g.label}
+                  </span>
+                  <ul style={{ display: 'flex', gap: 'var(--kh-space-3)', listStyle: 'none', margin: 0, padding: 0 }}>
+                    {g.items.map((it) => (
+                      <li key={it.href}>
+                        <a href={it.href} style={{ color: 'var(--kh-text-muted)' }}>
+                          {it.label}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <ul style={{ display: 'flex', gap: 'var(--kh-space-4)', listStyle: 'none', margin: 0, padding: 0, flexWrap: 'wrap' }}>
+              {items.map((it) => (
+                <li key={it.href}>
+                  <a href={it.href} style={{ color: 'var(--kh-text-muted)' }}>
+                    {it.label}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
         </nav>
       </Container>
     </header>

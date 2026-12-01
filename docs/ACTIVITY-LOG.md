@@ -4560,3 +4560,70 @@ GET    /admin/media                              200  total=0
 ### و یک رفع یک‌خطی با اثبات قرمز/سبز
 
 `PATCH /admin/users/` با شناسهٔ خالی ۵۰۰ می‌داد. حالا ۴۰۰ `invalid_id`. اثبات: با برداشتن گارد تست `--- FAIL`، با بازگرداندن `ok`.
+
+## §۵.۴۰ — [H-003 / C.۲b + C.۳] رسانهٔ محصول، «من چه دارم؟»، و ۴۰۴ای که هر کد ماژول را می‌خورد
+
+سه چیز در این batch: رابطهٔ محصول↔رسانه که هیچ کدی به آن دست نزده بود، مسیر `/admin/me` که منو را از حدس درآورد، و یک نقص در لایهٔ خطای HTTP که با اجرای واقعی پیدا شد و تست واحد هرگز نمی‌دید.
+
+### ۱. `product_media` وجود داشت — کامیت قبلی اشتباه می‌گفت ندارد
+
+کامیت `0c68ef7` نوشته بود «schema رابطهٔ محصول↔رسانه ندارد». **این غلط بود.** جدول `product_media` از `000002_catalog` هست (ستون‌های `product_id`, `variant_id`, `media_type`, `storage_key`, `alt_text`, `sort_order`) و ایندکس `ix_product_media_product` هم دارد. چیزی که نبود، کد Go بود: هیچ تابعی این جدول را نمی‌خواند یا نمی‌نوشت، پس محصول در این فروشگاه واقعاً تصویر نداشت.
+
+دلیل درست برای نبود فیلتر محصول در کتابخانهٔ رسانه، **مرز ماژول** است نه نبود ستون: `product_media` در مالکیت `catalog` است و ماژول `media` حق join زدن به جدول ماژول دیگر را ندارد (SAD §۴.۲ قاعدهٔ ۱). پس فیلتر محصول جای درستش `catalog` است:
+
+```
+GET    /api/v1/admin/products/{productId}/media          catalog.product.view
+POST   /api/v1/admin/products/{productId}/media          catalog.product.edit
+DELETE /api/v1/admin/products/{productId}/media/{mediaId} catalog.product.edit
+```
+
+- `media_type` اگر فرستاده نشود `IMAGE` می‌شود (پیش‌فرض ستون) — همان قاعده‌ای که `status` در ساخت محصول دارد: کلاینتی که فیلد را نمی‌فرستد نباید ۴۰۰ بگیرد.
+- `alt_text` سقف ۵۰۰ نویسه در لبه؛ ستون `TEXT` است و دیتابیس هر چیزی را قبول می‌کرد.
+- حذف با `product_id` **و** `media_id` محدود می‌شود، پس شناسهٔ رسانهٔ محصول دیگر از این مسیر حذف نمی‌شود.
+- نقض FK → `ErrProductNotFound` (۴۰۴)، نقض CHECK → `ErrMediaTypeInvalid` (۴۰۰)، uuid بد → ۴۰۴. هیچ‌کدام ۵۰۰ نمی‌شوند.
+- اتصال و جداسازی در audit trail ثبت می‌شوند (`catalog.product.media_attached` / `media_detached`).
+- پنل: بخش «رسانه» در صفحهٔ محصول، انتخاب از کتابخانه (نه storage_key دستی، تا کلید بی‌مقصد ساخته نشود) + متن جایگزین + جداسازی.
+
+### ۲. `/admin/me` — منو دیگر حدس نمی‌زند
+
+پنل ۱۵ آیتم تخت داشت و بعد از رسانه ۱۶. قاعدهٔ پروژه این است که پنل خودش مجوز تعیین نمی‌کند؛ ولی بدون دانستن مجموعهٔ مجوزها، تنها راه پنهان‌کردن آیتم حدس بود.
+
+`GET /api/v1/admin/me` از **همان join** چک‌کنندهٔ RBAC می‌خواند (`admin_users ⋈ admin_user_roles ⋈ role_permissions ⋈ permissions`, فقط `status='ACTIVE'`)، پس منو و گارد مسیر نمی‌توانند اختلاف داشته باشند. سطح این مسیر «احراز هویت» است نه «مجوز»: هر کارمند واردشده باید بتواند بپرسد چه دارد — این تنها سؤالی است که چک مجوز نمی‌تواند برای خودش جواب دهد. در `adminPermissions` مقدار `authenticated` تنها استثناست و تست `TestAdminPermissionsAreSeedCodes` فقط برای همین یک مسیر اجازه‌اش می‌دهد.
+
+منو پنج گروه شد: فروشگاه · کاتالوگ · محتوا · تأمین · سیستم. آیتمی که مجوزش را ندارید **پنهان** می‌شود، نه disabled — آیتم disabled هنوز capability‌ای را وعده می‌دهد که وجود ندارد. تا وقتی `/admin/me` جواب نداده، همه چیز نمایش داده می‌شود (API همچنان مرجع است).
+
+### ۳. نقص واقعی: `jsonErrors` هر ۴۰۴ ماژول را بازنویسی می‌کرد
+
+هنگام تست `DELETE` دوباره روی همان رسانه، پاسخ `{"code":"not_found"}` بود نه `product_media_not_found`. هندلر درست بود؛ `jsonErrorWriter` در `cmd/khabavar/jsonerrors.go` **هر** پاسخ ۴۰۴ را می‌گرفت و بدنهٔ خودش را می‌نوشت. یعنی از روزی که این wrapper اضافه شد، هر ۴۰۴ ماژول‌ها (محصول ناموجود، سفارش ناموجود، …) کد اختصاصی‌اش را از دست می‌داد و کلاینت فقط `not_found` می‌دید — همان چیزی که قاعدهٔ «کلاینت روی `code` شاخه می‌زند» را بی‌اثر می‌کند.
+
+رفع: wrapper فقط وقتی پاسخ را می‌گیرد که `Content-Type` هنوز `application/json` نباشد (mux پاسخ `text/plain` می‌دهد، هر هندلر ماژول JSON). اثبات قرمز/سبز:
+
+```
+با فایل قدیمی:  --- FAIL: TestJSONErrors  handler 404 was rewritten: 404 "{\"code\":\"not_found\",...}"
+با فایل جدید:   ok  github.com/khabavar/khabavar/cmd/khabavar
+```
+
+### شاهد — اجرای واقعی روی سرویس، نه تست
+
+```
+POST /auth/admin/login root@khabavar.ir      200  token
+GET  /admin/me (root)                        200  count=24  has catalog.product.edit=true
+GET  /admin/me (fin@khabavar.ir)             200  count=6   [audit.read order.refund.approve
+                                                  pricing.cost.manage pricing.price.approve
+                                                  reports.financial.view reports.view]
+GET  /admin/me (بدون توکن)                    401
+POST /admin/products/{id}/media              201  id=…
+POST /admin/products/{id}/media (DOCUMENT)   201
+GET  /admin/products/{id}/media              200  total=2 · IMAGE media/test-front.jpg «نمای روبرو»
+POST … media_type=AUDIO                      400  invalid_media_type
+POST … بدون storage_key                      400  storage_key_required
+GET  …/media (محصول ناموجود)                  404
+GET  …/media (FINANCE — بدون مجوز)            403
+GET  …/media (بدون توکن)                      401
+DELETE …/media/{id}                          200  {"detached":…}
+DELETE …/media/{id} (بار دوم)                 404  product_media_not_found
+GET  …/media                                 200  total=1
+```
+
+تست‌های Go: `TestPG_ProductMediaCycle` (چرخه، ترتیب `sort_order`، حذف محدود به محصول، نگاشت FK/CHECK/22P02)، `TestAttachProductMedia_Validation` (جدول ردها)، `TestProductMediaHandlers` (سه مسیر + بدنهٔ بد + شناسهٔ خالی)، `TestProductMediaStoreUnconfigured`، `TestPG_MeHandlerReturnsHeldPermissions` (منو و گارد یک جواب می‌دهند، حساب SUSPENDED خالی، uuid بد ۵۰۰ نمی‌شود).
+

@@ -25,6 +25,14 @@ func TestAdminPermissionsAreSeedCodes(t *testing.T) {
 		if !strings.Contains(pattern, "/admin/") {
 			t.Errorf("%q is not an admin route but is in adminPermissions", pattern)
 		}
+		if perm == permAuthenticatedOnly {
+			// Exactly one route may be authentication-only, and it is the one that answers
+			// "what do I hold". Anything else using this level is a missing permission check.
+			if pattern != "GET /api/v1/admin/me" {
+				t.Errorf("%q uses the authenticated-only level; only GET /api/v1/admin/me may", pattern)
+			}
+			continue
+		}
 		if !known[perm] {
 			t.Errorf("%q requires %q, which is not a seeded permission", pattern, perm)
 		}

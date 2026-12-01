@@ -83,6 +83,14 @@ func writeCatalogErr(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, map[string]any{"error": "slug already exists", "code": "duplicate_slug"})
 	case errors.Is(err, ErrSlugRequired):
 		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "slug required"})
+	case errors.Is(err, ErrMediaTypeInvalid):
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "code": "invalid_media_type"})
+	case errors.Is(err, ErrMediaStorageKeyRequired):
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "code": "storage_key_required"})
+	case errors.Is(err, ErrMediaAltTextTooLong):
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": err.Error(), "code": "alt_text_too_long"})
+	case errors.Is(err, ErrProductMediaNotFound):
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "not found", "code": "product_media_not_found"})
 	default:
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "server error"})
 	}

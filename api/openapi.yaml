@@ -1779,6 +1779,74 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 
+  /admin/products/{productId}/media:
+    get:
+      operationId: getAdminProductsProductIdMedia
+      tags: [admin-products]
+      summary: رسانهٔ یک محصول
+      description: >-
+        مجوز catalog.product.view. ردیف‌های product_media یک محصول، به ترتیب sort_order.
+        این مسیر جای فیلتر محصول در کتابخانهٔ رسانه را می‌گیرد: رابطه در catalog است و
+        ماژول media جدول ماژول دیگر را join نمی‌کند (SAD §۴.۲).
+      security:
+        - oauth2: [staff]
+      parameters:
+        - { name: productId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: پاسخ موفق }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    post:
+      operationId: postAdminProductsProductIdMedia
+      tags: [admin-products]
+      summary: اتصال یک فایل کتابخانه به محصول
+      description: >-
+        مجوز catalog.product.edit. media_type پیش‌فرض IMAGE است؛ storage_key الزامی است.
+        اتصال و جداسازی در audit trail ثبت می‌شوند.
+      security:
+        - oauth2: [staff]
+      parameters:
+        - { name: productId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [storage_key]
+              properties:
+                storage_key: { type: string }
+                media_type: { type: string, enum: [IMAGE, VIDEO, DOCUMENT], default: IMAGE }
+                variant_id: { type: string, format: uuid }
+                alt_text: { type: string, maxLength: 500 }
+                sort_order: { type: integer }
+      responses:
+        "201": { description: ساخته شد }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /admin/products/{productId}/media/{mediaId}:
+    delete:
+      operationId: deleteAdminProductsProductIdMediaMediaId
+      tags: [admin-products]
+      summary: جداسازی رسانه از محصول
+      description: >-
+        مجوز catalog.product.edit. حذف با product_id محدود می‌شود، پس شناسهٔ رسانهٔ محصول
+        دیگر از این مسیر حذف نمی‌شود. فایل در کتابخانه می‌ماند.
+      security:
+        - oauth2: [staff]
+      parameters:
+        - { name: productId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: mediaId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: پاسخ موفق }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   # ───────────────────────── admin — تأمین و موجودی ─────────────────────────
   /admin/suppliers:
     get:
@@ -3402,6 +3470,31 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /admin/me:
+    get:
+      operationId: getAdminMe
+      tags: [admin-identity]
+      summary: هویت و مجوزهای کاربر جاری
+      description: >-
+        سطح احراز هویت، نه مجوز: هر کارمند واردشده می‌تواند بپرسد چه چیزی در اختیار دارد.
+        پاسخ از همان join چک‌کنندهٔ RBAC می‌آید، پس منوی پنل و گارد مسیر نمی‌توانند اختلاف
+        داشته باشند. حساب SUSPENDED مجموعهٔ خالی می‌گیرد.
+      security:
+        - oauth2: [staff]
+      responses:
+        "200":
+          description: پاسخ موفق
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  admin_user_id: { type: string, format: uuid }
+                  permissions:
+                    type: array
+                    items: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
   /admin/media:
     get:
       operationId: getAdminMedia
@@ -3409,8 +3502,8 @@ paths:
       summary: کتابخانهٔ رسانه
       description: >-
         مجوز catalog.product.edit. فهرست دارایی‌ها، جدیدترین اول، با فیلتر media_type.
-        فیلتر محصول وجود ندارد چون schema رابطهٔ محصول↔رسانه ندارد (media_assets فقط از
-        categories.image_id و brands.logo_id ارجاع می‌گیرد).
+        فیلتر محصول در این مسیر نیست چون رابطهٔ محصول↔رسانه در جدول product_media و در
+        مالکیت ماژول catalog است؛ نمای رسانهٔ یک محصول: GET /admin/products/{productId}/media.
       security:
         - oauth2: [staff]
       parameters:

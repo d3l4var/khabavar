@@ -3,11 +3,19 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 )
 
 // jsonErrors converts the ServeMux's plain-text 404/405 into the JSON envelope every other
 // response uses. A client that always parses JSON otherwise gets a parse error on exactly the
 // responses it most needs to branch on (wrong method, unknown path).
+//
+// It must NOT touch a 404 a handler wrote on purpose. The mux answers text/plain; every module
+// handler sets application/json before WriteHeader, so the content type is the discriminator.
+// Without that check this wrapper silently rewrote every module's specific code — a detach on
+// an already-removed product media answered `not_found` instead of `product_media_not_found`,
+// which is exactly the code a client branches on. Found by driving DELETE twice through the
+// real server; no unit test could see it, because the handler was correct.
 func jsonErrors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		next.ServeHTTP(&jsonErrorWriter{ResponseWriter: w}, r)
@@ -20,7 +28,8 @@ type jsonErrorWriter struct {
 }
 
 func (w *jsonErrorWriter) WriteHeader(code int) {
-	if code == http.StatusNotFound || code == http.StatusMethodNotAllowed {
+	if (code == http.StatusNotFound || code == http.StatusMethodNotAllowed) &&
+		!strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") {
 		// The mux has not written a body yet; take over the response.
 		w.replaced = true
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")

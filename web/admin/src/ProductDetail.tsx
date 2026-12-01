@@ -9,9 +9,13 @@ import {
   adminApprovePriceRecord,
   adminCreateCostRecord,
   adminCreatePriceRecord,
+  adminAttachProductMedia,
   adminCreateVariant,
+  adminDetachProductMedia,
   adminGetProduct,
+  adminListMedia,
   adminListPriceRecords,
+  adminListProductMedia,
   adminPatchProduct,
   adminPublishProduct,
   formatToman,
@@ -245,6 +249,8 @@ export function ProductDetailScreen({ id }: { id: string }) {
 
       <CategoryPicker productId={id} selected={p.category_ids ?? []} onSaved={() => product.retry()} />
 
+      <ProductMediaPanel productId={id} />
+
       <h2 style={{ marginTop: 'var(--kh-space-6)' }}>گزینه‌ها و قیمت</h2>
       <div style={{ display: 'grid', gap: 'var(--kh-space-3)' }}>
         {(p.variants ?? []).map((v) => (
@@ -355,6 +361,125 @@ function CategoryPicker({
         </Button>
         {msg ? <span style={{ color: 'var(--kh-text-muted)', fontSize: 'var(--kh-text-sm)' }}>{msg}</span> : null}
       </div>
+    </section>
+  )
+}
+
+// ProductMediaPanel is the product↔media relation the panel could not reach before: the media
+// library (GET /admin/media) lists the files, and this section says which of them belong to
+// this product. Until it existed, a product in this shop could not carry an image at all —
+// product_media had been in the schema since 000002_catalog with no code touching it.
+//
+// The picker is the library, not a free-text storage_key, so an operator cannot attach a key
+// that points at nothing.
+function ProductMediaPanel({ productId }: { productId: string }) {
+  const attached = useAsync(() => adminListProductMedia(productId), [productId])
+  const library = useAsync(() => adminListMedia('', 1, 100), [])
+  const [pick, setPick] = useState('')
+  const [alt, setAlt] = useState('')
+  const [msg, setMsg] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const attach = async () => {
+    const asset = (library.data?.data ?? []).find((a) => a.id === pick)
+    if (!asset) {
+      setMsg('یک فایل از کتابخانه انتخاب کنید.')
+      return
+    }
+    setBusy(true)
+    setMsg(null)
+    try {
+      await adminAttachProductMedia(productId, {
+        storage_key: asset.storage_key,
+        media_type: asset.media_type,
+        alt_text: alt,
+      })
+      setMsg('رسانه به محصول متصل شد.')
+      setPick('')
+      setAlt('')
+      attached.retry()
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'اتصال ناموفق بود.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const detach = async (mediaId: string) => {
+    setBusy(true)
+    setMsg(null)
+    try {
+      await adminDetachProductMedia(productId, mediaId)
+      setMsg('رسانه از محصول جدا شد؛ فایل در کتابخانه باقی است.')
+      attached.retry()
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : 'جداسازی ناموفق بود.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section style={{ marginTop: 'var(--kh-space-6)' }}>
+      <h2>رسانه</h2>
+      {attached.loading ? <StateBlock kind="loading" /> : null}
+      {attached.error ? <StateBlock kind="error" message={attached.error} onRetry={attached.retry} /> : null}
+      {attached.data ? (
+        attached.data.data.length === 0 ? (
+          <StateBlock kind="empty" message="این محصول هنوز تصویری ندارد." />
+        ) : (
+          <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'grid', gap: 'var(--kh-space-2)' }}>
+            {attached.data.data.map((m) => (
+              <li
+                key={m.id}
+                style={{
+                  display: 'flex',
+                  gap: 'var(--kh-space-3)',
+                  alignItems: 'center',
+                  padding: 'var(--kh-space-2)',
+                  border: '1px solid var(--kh-border)',
+                  borderRadius: 'var(--kh-radius-sm)',
+                }}
+              >
+                <Badge tone="neutral">{m.media_type}</Badge>
+                <code style={{ fontSize: 'var(--kh-text-xs)' }}>{m.storage_key}</code>
+                {m.alt_text ? <span style={{ color: 'var(--kh-text-muted)' }}>{m.alt_text}</span> : null}
+                <span style={{ marginInlineStart: 'auto' }}>
+                  <Button variant="ghost" disabled={busy} onClick={() => detach(m.id)}>
+                    جدا کردن
+                  </Button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )
+      ) : null}
+
+      <div style={{ marginTop: 'var(--kh-space-3)', display: 'flex', gap: 'var(--kh-space-2)', flexWrap: 'wrap', maxWidth: '720px' }}>
+        <select value={pick} onChange={(e) => setPick(e.target.value)} style={{ ...field, flex: '1 1 260px' }}>
+          <option value="">— انتخاب از کتابخانه —</option>
+          {(library.data?.data ?? []).map((a) => (
+            <option key={a.id} value={a.id}>
+              {a.media_type} · {a.storage_key}
+            </option>
+          ))}
+        </select>
+        <input
+          placeholder="متن جایگزین (alt)"
+          value={alt}
+          onChange={(e) => setAlt(e.target.value)}
+          style={{ ...field, flex: '1 1 200px' }}
+        />
+        <Button disabled={busy || !pick} onClick={attach}>
+          اتصال
+        </Button>
+      </div>
+      {library.error ? (
+        <p style={{ color: 'var(--kh-text-muted)', fontSize: 'var(--kh-text-sm)' }}>
+          کتابخانه بارگذاری نشد: {library.error}
+        </p>
+      ) : null}
+      {msg ? <p style={{ color: 'var(--kh-text-muted)', fontSize: 'var(--kh-text-sm)' }}>{msg}</p> : null}
     </section>
   )
 }

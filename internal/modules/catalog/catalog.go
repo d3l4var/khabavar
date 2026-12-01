@@ -130,6 +130,7 @@ type Service struct {
 	store   Store
 	search  SearchStore        // optional; nil → fallback linear scan (tests only)
 	updates ProductUpdateStore // optional; nil → UpdateProduct errors
+	media   ProductMediaStore  // optional; nil → product media errors
 	auditor AuditRecorder      // optional; nil → no audit writes
 	now     func() time.Time
 }

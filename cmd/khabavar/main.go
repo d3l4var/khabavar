@@ -156,6 +156,7 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger, pool *d
 	catSvc := catalog.NewService(catalog.NewDBStore(pool.Pool))
 	catSvc.SetSearchStore(catalog.NewDBStore(pool.Pool))
 	catSvc.SetUpdateStore(catalog.NewDBStore(pool.Pool))
+	catSvc.SetMediaStore(catalog.NewDBStore(pool.Pool))
 	catSvc.SetAuditor(auditor)
 	contentSvc := content.NewService(content.NewDBStore(pool.Pool))
 	contentSvc.SetSearchStore(content.NewDBStore(pool.Pool))
@@ -209,6 +210,7 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger, pool *d
 		loginGuard:      identity.NewAdminLoginGuard(10, 5, 15*time.Minute),
 		oidc:            apiOIDCSvc,
 		auditor:         auditor,
+		checker:         checker,
 		catList:         catalog.NewAdminListStore(pool.Pool),
 		idem:            commerce.NewDBStore(pool.Pool),
 		invAdmin:        inventory.NewAdminStore(pool.Pool),
