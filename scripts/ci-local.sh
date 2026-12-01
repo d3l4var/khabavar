@@ -108,6 +108,17 @@ else
   skip "role audit" "needs /tmp/khabavar and KH_TEST_PG_DSN"
 fi
 
+# ── pre-deploy gates ──────────────────────────────────────────────────────────
+# The three checks that only a running deployment can fail: a proxy answering API paths with
+# the SPA shell, migrations that are not idempotent, and the JSON error wrapper eating a
+# module's own 404 code. They need a live server (and a database for the migrate check), so
+# they run only when KH_BASE points at one — a CI job that builds but never deploys skips them.
+if [ -n "${KH_BASE:-}" ]; then
+  gate "pre-deploy checks" bash scripts/pre-deploy-check.sh
+else
+  skip "pre-deploy checks" "set KH_BASE (and KH_DB_URL, KH_SPA_BASE) to run against a live stack"
+fi
+
 printf '\n════════════════════════════════════════\n'
 printf 'pass %d · fail %d · skip %d\n' "$PASS" "$FAIL" "$SKIP"
 if [ "$FAIL" -gt 0 ]; then

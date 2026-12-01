@@ -4712,3 +4712,67 @@ go test -cover ./internal/modules/commerce/   92.1% of statements   (بود: 90.
 ```
 
 هر ۲۲ زیرتست سبز.
+
+## §۵.۴۴ — [DEP] compose روی Incus: سه نقص در خودِ artifact، و یک محدودیت محیطی
+
+`docker compose up` آخرین تأیید فنی قبل از ابرآروان بود. اجرا شد و **سه نقص در همان فایل‌هایی که تازه نوشته بودم** بیرون آمد.
+
+### ۱. `context: .` در `deploy/` یعنی خودِ `deploy/`
+
+`docker-compose.yml` زیر `deploy/` است و `context: .` نسبت به **محل فایل** حل می‌شود، نه `cwd` شل. یعنی build دنبال `deploy/Dockerfile` می‌گشت. حالا `context: ..` با کامنت.
+
+### ۲. `condition: service_completed_successfully` روی podman-compose استک را بالا نمی‌آورد
+
+podman-compose 1.0.6 این شرط را نمی‌شناسد؛ `depends_on` را به `podman run --requires=<container>` ترجمه می‌کند و کانتینر one-shot هنوز وجود ندارد:
+
+```
+Error: "deploy_migrate_1" is not a valid container, cannot be used as a dependency
+```
+
+راه‌حل، همان چیزی است که پروژه از قبل داشت: `ApplyAll` قفل advisory دارد و ledger دارد، پس **هر unit می‌تواند خودش migrate کند** و دو تای دیگر صبر می‌کنند و هیچ کاری نمی‌کنند. `entrypoint.sh` با `KH_AUTO_MIGRATE=1` اول `khabavar migrate` را اجرا می‌کند؛ `migrate` هم به‌عنوان ابزار صریح (profiles: tools) برای pipeline می‌ماند. این هم روی Docker Compose v2 کار می‌کند هم روی podman-compose، و شکل «PostgreSQL + ۳ unit» را دقیقاً نگه می‌دارد.
+
+### ۳. entrypoint آرگومان سرویس را دور می‌ریخت
+
+`command: ["migrate"]` به entrypoint می‌رسید و entrypoint نادیده‌اش می‌گرفت و unit را بالا می‌آورد — پس `docker compose run --rm migrate` در واقع یک API با رمز گم‌شده اجرا می‌کرد. حالا اگر آرگومان باشد، همان اجرا می‌شود و بس.
+
+### شاهد — استک واقعی، دیتابیس تازه
+
+```
+deploy_db_1        Up (healthy)
+deploy_api_1       Up  · 8080-8083, 8099
+deploy_identity_1  Up        deploy_worker_1  Up
+api log:  entrypoint: applying migrations for role api
+          migrate: schema and baseline seed applied
+          http listen :8099
+```
+
+سپس چک‌لیست مالک روی همان استک (Postgres تازه از ایمیج compose، بدون هیچ دادهٔ قبلی):
+
+```
+healthz (8099)        200
+healthz via nginx     200
+/api/v1/categories    200 application/json  {"data":[{"id":"c4c28d15-…
+panel /               200
+login via nginx       200 access_token …      (بعد از اعمال scripts/dev/002_dev_admin.sql —
+                                               seed پایه عمداً هیچ حساب کارمندی نمی‌سازد)
+scripts/pre-deploy-check.sh   pass 4 · fail 0 · PRE-DEPLOY: clean
+```
+
+### محدودیت محیطی که باید بدانی
+
+**DNS کانتینر-به-کانتینر روی این Incus کار نمی‌کند.** `aardvark-dns` (که podman برای resolve کردن نام سرویس اجرا می‌کند) اصلاً بالا نمی‌آید (`ps` صفر پروسه) و unitها با `lookup db on 10.89.0.1:53: connection refused` می‌افتند. این نقص compose نیست — روی Docker/ابرآروان DNS سرویس‌ها کار می‌کند — ولی یعنی **آزمون end-to-end با نام سرویس روی این ماشین ممکن نیست**. برای اثبات بقیهٔ زنجیره، همان ایمیج با `--network=host` و DSN مستقیم اجرا شد (بالا). قبل از ابرآروان، یک بار `docker compose up` روی سرور واقعی لازم است.
+
+همچنین Docker Hub از این شبکه ۴۰۳ می‌دهد؛ حالا `mirror` در `/etc/containers/registries.conf.d/` تنظیم شده تا نام‌های متعارف ایمیج از `docker.arvancloud.ir` کشیده شوند — Dockerfile دست‌نخورده و قابل‌حمل می‌ماند.
+
+### `scripts/pre-deploy-check.sh` — سه آزمونی که فقط استقرار می‌شکند
+
+1. `/api/v1/categories` از پشت proxy باید `application/json` باشد، نه HTML.
+2. `khabavar migrate` دو بار روی همان دیتابیس؛ دومین بار باید هیچ‌چیز اعمال نکند.
+3. یک `DELETE` دو بار از سرور واقعی؛ دومین بار باید کد اختصاصی بدهد، نه `not_found` عمومی.
+
+در `ci-local.sh` هم وصل شد و فقط وقتی `KH_BASE` تنظیم باشد اجرا می‌شود (jobی که deploy نمی‌کند این‌ها را ندارد).
+
+### دو گیت قرمز که همین اجرا لو داد
+
+- **`gofmt`** روی `pg_error_sweep_test.go` (تراز map) — از خودم؛ اصلاح شد.
+- **`audit-article-statuses.py`** از کامیت `a5d5606` («one screen per file») قرمز بود: نگاشت `TRANSITIONS` به `screens/articleStatus.ts` منتقل شده بود و اسکریپت هنوز `main.tsx` را می‌خواند، پس با «TRANSITIONS not found» می‌مرد. یعنی این گیت هفته‌ها به دلیل اشتباه قرمز بود و کسی ندیدش. حالا `ARTICLE STATUS GATE: clean`.

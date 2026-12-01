@@ -46,12 +46,12 @@ func TestPG_ClosedPoolSweep(t *testing.T) {
 			_, err := store.CreateOrder(ctx, Order{CustomerID: id, Status: OrderPendingPayment}, nil)
 			return err
 		},
-		"GetOrder":           func() error { _, err := store.GetOrder(ctx, id); return err },
-		"GetOrderByNumber":   func() error { _, err := store.GetOrderByNumber(ctx, "KH-1404-000001"); return err },
-		"ListOrderItems":     func() error { _, err := store.ListOrderItems(ctx, id); return err },
-		"UpdateOrderStatus":  func() error { return store.UpdateOrderStatus(ctx, id, OrderCancelled) },
-		"UpdateOrderPaid":    func() error { return store.UpdateOrderPaid(ctx, id, 1000, OrderPaid) },
-		"NextOrderNumber":    func() error { _, err := store.NextOrderNumber(ctx, 1404); return err },
+		"GetOrder":          func() error { _, err := store.GetOrder(ctx, id); return err },
+		"GetOrderByNumber":  func() error { _, err := store.GetOrderByNumber(ctx, "KH-1404-000001"); return err },
+		"ListOrderItems":    func() error { _, err := store.ListOrderItems(ctx, id); return err },
+		"UpdateOrderStatus": func() error { return store.UpdateOrderStatus(ctx, id, OrderCancelled) },
+		"UpdateOrderPaid":   func() error { return store.UpdateOrderPaid(ctx, id, 1000, OrderPaid) },
+		"NextOrderNumber":   func() error { _, err := store.NextOrderNumber(ctx, 1404); return err },
 		"CreatePaymentIntent": func() error {
 			_, err := store.CreatePaymentIntent(ctx, PaymentIntent{OrderID: id, Amount: 1000})
 			return err
@@ -60,21 +60,24 @@ func TestPG_ClosedPoolSweep(t *testing.T) {
 		"UpdatePaymentIntentStatus": func() error {
 			return store.UpdatePaymentIntentStatus(ctx, id, IntentSucceeded)
 		},
-		"CreateRefund":          func() error { _, err := store.CreateRefund(ctx, Refund{OrderID: id, Amount: 500}); return err },
-		"ListRefunds":           func() error { _, err := store.ListRefunds(ctx, id); return err },
-		"SuccessfulAttemptID":   func() error { _, err := store.SuccessfulAttemptID(ctx, id); return err },
-		"UpdateOrderRefunded":   func() error { return store.UpdateOrderRefunded(ctx, id, 500, OrderPaid) },
-		"CreateAttempt":         func() error { _, err := store.CreateAttempt(ctx, PaymentAttempt{PaymentIntentID: id, Provider: "mock", Amount: 1000}); return err },
-		"SumSucceededAttempts":  func() error { _, err := store.SumSucceededAttempts(ctx, id); return err },
-		"Claim":                 func() error { _, _, err := store.Claim(ctx, "k", "scope", "h", time.Minute); return err },
-		"Release":               func() error { return store.Release(ctx, "k") },
-		"Complete":              func() error { return store.Complete(ctx, "k", 200, []byte(`{}`)) },
+		"CreateRefund":        func() error { _, err := store.CreateRefund(ctx, Refund{OrderID: id, Amount: 500}); return err },
+		"ListRefunds":         func() error { _, err := store.ListRefunds(ctx, id); return err },
+		"SuccessfulAttemptID": func() error { _, err := store.SuccessfulAttemptID(ctx, id); return err },
+		"UpdateOrderRefunded": func() error { return store.UpdateOrderRefunded(ctx, id, 500, OrderPaid) },
+		"CreateAttempt": func() error {
+			_, err := store.CreateAttempt(ctx, PaymentAttempt{PaymentIntentID: id, Provider: "mock", Amount: 1000})
+			return err
+		},
+		"SumSucceededAttempts": func() error { _, err := store.SumSucceededAttempts(ctx, id); return err },
+		"Claim":                func() error { _, _, err := store.Claim(ctx, "k", "scope", "h", time.Minute); return err },
+		"Release":              func() error { return store.Release(ctx, "k") },
+		"Complete":             func() error { return store.Complete(ctx, "k", 200, []byte(`{}`)) },
 		"FindIntentByProviderReference": func() error {
 			_, _, err := store.FindIntentByProviderReference(ctx, "ref")
 			return err
 		},
-		"OrderIDForIntent": func() error { _, err := store.OrderIDForIntent(ctx, id); return err },
-		"OrderStats":       func() error { _, err := store.OrderStats(ctx, 7); return err },
+		"OrderIDForIntent":  func() error { _, err := store.OrderIDForIntent(ctx, id); return err },
+		"OrderStats":        func() error { _, err := store.OrderStats(ctx, 7); return err },
 		"FindCartBySession": func() error { _, err := store.FindCartBySession(ctx, "sess"); return err },
 	}
 	for name, call := range storeCalls {
@@ -84,12 +87,12 @@ func TestPG_ClosedPoolSweep(t *testing.T) {
 	}
 
 	svcCalls := map[string]func() error{
-		"Cart":            func() error { _, err := svc.Cart(ctx, id, "sess"); return err },
-		"AddToCart":       func() error { _, err := svc.AddToCart(ctx, id, "sess", id, 1); return err },
-		"UpdateCartItem":  func() error { _, err := svc.UpdateCartItem(ctx, id, "sess", id, 1); return err },
-		"RemoveCartItem":  func() error { _, err := svc.RemoveCartItem(ctx, id, "sess", id); return err },
-		"MergeGuestCart":  func() error { _, err := svc.MergeGuestCart(ctx, id, "guest"); return err },
-		"GetOrderDetail":  func() error { _, err := svc.GetOrderDetail(ctx, id); return err },
+		"Cart":             func() error { _, err := svc.Cart(ctx, id, "sess"); return err },
+		"AddToCart":        func() error { _, err := svc.AddToCart(ctx, id, "sess", id, 1); return err },
+		"UpdateCartItem":   func() error { _, err := svc.UpdateCartItem(ctx, id, "sess", id, 1); return err },
+		"RemoveCartItem":   func() error { _, err := svc.RemoveCartItem(ctx, id, "sess", id); return err },
+		"MergeGuestCart":   func() error { _, err := svc.MergeGuestCart(ctx, id, "guest"); return err },
+		"GetOrderDetail":   func() error { _, err := svc.GetOrderDetail(ctx, id); return err },
 		"GetOrderByNumber": func() error { _, err := svc.GetOrderByNumber(ctx, "KH-1404-000001"); return err },
 		"CreatePaymentIntent": func() error {
 			_, err := svc.CreatePaymentIntent(ctx, id)
@@ -101,19 +104,19 @@ func TestPG_ClosedPoolSweep(t *testing.T) {
 			_, _, err := svc.FindIntentByProviderReference(ctx, "ref")
 			return err
 		},
-		"StartPayment":          func() error { _, _, err := svc.StartPayment(ctx, id); return err },
-		"VerifyWithGateway":     func() error { _, err := svc.VerifyWithGateway(ctx, "auth", id); return err },
-		"CreateRefund":          func() error { _, err := svc.CreateRefund(ctx, id, 500, "damaged"); return err },
-		"ListRefunds":           func() error { _, err := svc.ListRefunds(ctx, id); return err },
-		"ReconcileTransaction":  func() error { _, err := svc.ReconcileTransaction(ctx, id); return err },
-		"CancelOrder":           func() error { return svc.CancelOrder(ctx, id, "customer asked") },
-		"OrderStats":            func() error { _, err := svc.OrderStats(ctx, 7); return err },
-		"ListReturns":           func() error { _, _, err := svc.ListReturns(ctx, "", 1, 20); return err },
-		"DecideReturn":          func() error { _, err := svc.DecideReturn(ctx, id, true, "ok"); return err },
-		"ReceiveReturn":         func() error { _, err := svc.ReceiveReturn(ctx, id, "ok"); return err },
-		"RefundReturn":          func() error { _, err := svc.RefundReturn(ctx, id, 500, "ok"); return err },
-		"CreateReturnRequest":   func() error { _, err := svc.CreateReturnRequest(ctx, id, id, 1, "damaged"); return err },
-		"ConvertCart":           func() error { return svc.ConvertCart(ctx, id) },
+		"StartPayment":         func() error { _, _, err := svc.StartPayment(ctx, id); return err },
+		"VerifyWithGateway":    func() error { _, err := svc.VerifyWithGateway(ctx, "auth", id); return err },
+		"CreateRefund":         func() error { _, err := svc.CreateRefund(ctx, id, 500, "damaged"); return err },
+		"ListRefunds":          func() error { _, err := svc.ListRefunds(ctx, id); return err },
+		"ReconcileTransaction": func() error { _, err := svc.ReconcileTransaction(ctx, id); return err },
+		"CancelOrder":          func() error { return svc.CancelOrder(ctx, id, "customer asked") },
+		"OrderStats":           func() error { _, err := svc.OrderStats(ctx, 7); return err },
+		"ListReturns":          func() error { _, _, err := svc.ListReturns(ctx, "", 1, 20); return err },
+		"DecideReturn":         func() error { _, err := svc.DecideReturn(ctx, id, true, "ok"); return err },
+		"ReceiveReturn":        func() error { _, err := svc.ReceiveReturn(ctx, id, "ok"); return err },
+		"RefundReturn":         func() error { _, err := svc.RefundReturn(ctx, id, 500, "ok"); return err },
+		"CreateReturnRequest":  func() error { _, err := svc.CreateReturnRequest(ctx, id, id, 1, "damaged"); return err },
+		"ConvertCart":          func() error { return svc.ConvertCart(ctx, id) },
 	}
 	for name, call := range svcCalls {
 		if err := call(); err == nil {

@@ -15,7 +15,10 @@ import sys
 from pathlib import Path
 
 GO = Path("internal/modules/content/content.go")
-TS = Path("web/admin/src/main.tsx")
+# The map moved out of main.tsx when the panel became one screen per file (a5d5606); this
+# gate kept reading the old path and failed with "TRANSITIONS not found" from then on — a
+# red gate nobody noticed, because it was red for the wrong reason.
+TS = Path("web/admin/src/screens/articleStatus.ts")
 
 # action name in the panel → the status it moves to
 ACTION_TARGET = {

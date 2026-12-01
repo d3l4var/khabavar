@@ -28,11 +28,15 @@ services:
       retries: 20
     restart: unless-stopped
 
+  # Explicit migration for a pipeline: `docker compose run --rm migrate`.
+  # It is a tool, not a start-up step — the units migrate themselves, so `up` works on every
+  # compose implementation (podman-compose 1.0.6 cannot express service_completed_successfully).
   migrate:
     build:
-      context: .
+      context: ..   # relative to this file (deploy/), not the shell's cwd
       dockerfile: Dockerfile
     command: ["migrate"]
+    profiles: ["tools"]
     environment:
       KH_DB_URL: postgres://khabavar:${KH_DB_PASSWORD}@db:5432/khabavar?sslmode=disable
     depends_on:
@@ -42,7 +46,7 @@ services:
 
   identity:
     build:
-      context: .
+      context: ..   # relative to this file (deploy/), not the shell's cwd
       dockerfile: Dockerfile
     environment: &unit-env
       KH_ROLE: identity
@@ -52,14 +56,19 @@ services:
       KH_PAYMENT_ADAPTER: ${KH_PAYMENT_ADAPTER:-mock}
       KH_SMS_ADAPTER: ${KH_SMS_ADAPTER:-mock}
       KH_STORAGE_ADAPTER: ${KH_STORAGE_ADAPTER:-local}
+      # Each unit brings the schema up to date before it serves. Safe concurrently: ApplyAll
+      # holds a session advisory lock and skips what schema_migrations already records. This is
+      # what makes the stack start on podman-compose too, which cannot express
+      # `condition: service_completed_successfully` (see deploy/entrypoint.sh).
+      KH_AUTO_MIGRATE: "1"
     depends_on:
-      migrate:
-        condition: service_completed_successfully
+      db:
+        condition: service_healthy
     restart: unless-stopped
 
   api:
     build:
-      context: .
+      context: ..   # relative to this file (deploy/), not the shell's cwd
       dockerfile: Dockerfile
     environment:
       <<: *unit-env
@@ -76,8 +85,8 @@ services:
     volumes:
       - media:/var/lib/khabavar/media
     depends_on:
-      migrate:
-        condition: service_completed_successfully
+      db:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8099/healthz"]
       interval: 10s
@@ -87,14 +96,14 @@ services:
 
   worker:
     build:
-      context: .
+      context: ..   # relative to this file (deploy/), not the shell's cwd
       dockerfile: Dockerfile
     environment:
       <<: *unit-env
       KH_ROLE: worker
     depends_on:
-      migrate:
-        condition: service_completed_successfully
+      db:
+        condition: service_healthy
     restart: unless-stopped
 
 volumes:
