@@ -64,6 +64,10 @@ gate "login flow" node scripts/login-flow.mjs
 gate "article statuses" python3 scripts/audit-article-statuses.py
 gate "nginx routing" python3 scripts/audit-nginx.py --fail
 gate "contract conformance" python3 scripts/audit-contract-conformance.py --fail
+# Spectral is what CI runs on the contract; without it here, a duplicate path key or a broken
+# schema passes every local gate and fails on the runner. Learned the hard way.
+gate "openapi lint" npx --yes @stoplight/spectral-cli@6 lint api/openapi.yaml --ruleset api/.spectral.yaml --fail-severity=warn
+gate "storefront lint" npx --yes @stoplight/spectral-cli@6 lint api/storefront.yaml --ruleset api/.spectral.yaml --fail-severity=warn
 # Blocking for the money modules (commerce, pricing, inventory) and advisory for the rest.
 # A handler without a test in the same commit is what put commerce at 81.3% once.
 gate "coverage thresholds" python3 scripts/audit-coverage.py --fail
