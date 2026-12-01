@@ -21,10 +21,17 @@ THRESHOLDS = {
     'catalog': 75.0, 'content': 75.0, 'fulfillment': 75.0, 'identity': 75.0,
     'media': 75.0, 'suppliers': 75.0, 'authorization': 75.0, 'ecosystem': 75.0,
     'notifications': 75.0, 'worker': 75.0, 'audit': 75.0, 'shared': 75.0,
+    # Added when these modules landed: a module with no threshold is invisible to the gate,
+    # which is worse than a module below its threshold — nothing reports it at all.
+    'reporting': 75.0, 'seo': 75.0,
 }
 
 # Modules whose threshold is met and therefore blocks CI.
-ENFORCED = {'pricing'}
+#
+# commerce and inventory joined pricing once they met 90%: an advisory threshold on the money
+# modules meant a regression from 90.1% to 81.3% could stay green, and it did. A threshold that
+# does not fail the build is a comment.
+ENFORCED = {'pricing', 'commerce', 'inventory'}
 
 
 def measure():
