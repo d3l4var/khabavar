@@ -804,3 +804,41 @@ export async function adminSetSupplierStatus(id: string, status: string) {
     body: JSON.stringify({ status }),
   })
 }
+
+// ── fulfillment (C.2) ─────────────────────────────────────────────────────────
+export type AdminFulfillmentOrder = {
+  id: string
+  order_id: string
+  source_type: string
+  warehouse_id: string
+  supplier_id: string
+  status: string
+  estimated_ready_at?: string
+  estimated_delivery_at?: string
+  created_at: string
+  updated_at: string
+}
+
+export type FulfillmentAction =
+  | 'confirm'
+  | 'processing'
+  | 'ready'
+  | 'shipped'
+  | 'delivered'
+  | 'cancel'
+  | 'reject'
+
+export async function adminListFulfillmentOrders(status = '', page = 1, pageSize = 20) {
+  return adminRequest<{ data: AdminFulfillmentOrder[]; total: number; page: number; page_size: number }>(
+    `/admin/fulfillment-orders?status=${encodeURIComponent(status)}&page=${page}&page_size=${pageSize}`,
+  )
+}
+
+// One route per transition, because the API names the step rather than taking a target status:
+// the server decides whether CONFIRMED → SHIPPED is legal, the panel only offers the step.
+export async function adminFulfillmentAction(id: string, action: FulfillmentAction) {
+  return adminRequest<{ ok: boolean }>(
+    `/admin/fulfillment-orders/${encodeURIComponent(id)}/${action}`,
+    { method: 'POST' },
+  )
+}

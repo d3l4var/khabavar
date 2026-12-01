@@ -28,6 +28,7 @@
         "/#/stock",
         "/#/returns",
         "/#/suppliers",
+        "/#/fulfillment",
         "/#/audit",
         "/#/roles",
         "/#/articles",

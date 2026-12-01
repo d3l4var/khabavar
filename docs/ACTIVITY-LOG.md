@@ -4295,3 +4295,50 @@ gofmt -l .        خروجی خالی
 go vet ./...      پاک
 audit-coverage   ۱۵/۱۵ ماژول بالای آستانه، ۰ زیر آستانه
 ```
+
+## §۵.۳۴ — [H-003 / C.۲] سفارش‌های ارسال: چرخه‌ای که پنل نمی‌توانست اجرا کند
+
+**تاریخ:** ۲۰۲۶-۱۱-۳۰
+
+`#/fulfillment` وجود نداشت. API کل چرخهٔ ارسال را داشت (تأیید، آماده‌سازی، آماده، ارسال، تحویل، لغو، رد) و هشت handler آن دیروز تست گرفتند — ولی اپراتور هیچ راهی برای دیدن صف یا حرکت دادن یک سفارش از پنل نداشت.
+
+### چه ساخته شد
+
+`web/admin/src/screens/FulfillmentScreen.tsx` — فهرست با فیلتر وضعیت و دکمه‌های گذار **فقط برای انتقال‌های مجاز**:
+
+```
+PENDING     → confirm | cancel | reject
+CONFIRMED   → processing | cancel | reject
+PROCESSING  → ready | cancel
+READY       → shipped | cancel
+SHIPPED     → delivered
+DELIVERED · CANCELLED · REJECTED → هیچ
+```
+
+جدول از `fulfillment.transitionFulfillment` کپی شده، نه از حافظه. یک نکته که در تست دیروز معلوم شد و این‌جا هم اثر دارد: **محموله فقط وقتی مجاز است که سفارش READY باشد** — پس دکمهٔ «ارسال» تا رسیدن به READY ظاهر نمی‌شود.
+
+### شاهد: چرخهٔ کامل با توکن کارمند، روی همان مسیرهایی که صفحه صدا می‌زند
+
+```
+POST /admin/fulfillment-orders                   201  id=77db9f26-…
+POST …/confirm                                   200
+POST …/processing                                200
+POST …/ready                                     200
+POST …/shipped                                   200
+POST …/delivered                                 200
+GET  …/{id}                                      status=DELIVERED
+POST …/cancel (بعد از تحویل)                     409  {"code":"invalid_status"}
+GET  /admin/fulfillment-orders?status=NOPE       400  {"code":"unknown_status"}
+```
+
+مورد ۴۰۹ همان چیزی است که UI با پنهان‌کردن دکمه نمی‌گذارد ساخته شود.
+
+### گیت
+
+```
+tsc --noEmit -p admin        پاک
+npm run build --workspace admin   ✓ (199.97 kB)
+a11y با KH_A11Y_TOKEN واقعی  22/22 — از جمله /#/fulfillment
+```
+
+`/#/fulfillment` به `scripts/a11y-routes.json` اضافه شد.

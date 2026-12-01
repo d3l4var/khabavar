@@ -18,6 +18,7 @@ import { ArticleScreen } from './screens/ArticleScreen'
 import { ArticlesScreen } from './screens/ArticlesScreen'
 import { AuditScreen } from './screens/AuditScreen'
 import { DashboardScreen } from './screens/DashboardScreen'
+import { FulfillmentScreen } from './screens/FulfillmentScreen'
 import { LoginScreen } from './screens/LoginScreen'
 import { OrdersScreen } from './screens/OrdersScreen'
 import { ProductsScreen } from './screens/ProductsScreen'
@@ -38,6 +39,7 @@ const NAV = [
   { label: 'تأمین‌کنندگان', href: '#/suppliers' },
   { label: 'انبار', href: '#/stock' },
   { label: 'مرجوعی‌ها', href: '#/returns' },
+  { label: 'ارسال', href: '#/fulfillment' },
   { label: 'مقالات', href: '#/articles' },
   { label: 'موضوعات', href: '#/topics' },
   { label: 'Audit', href: '#/audit' },
@@ -138,6 +140,9 @@ function App() {
       break
     case 'stock':
       screen = <StockScreen />
+      break
+    case 'fulfillment':
+      screen = <FulfillmentScreen />
       break
     case 'returns':
       screen = <ReturnsScreen />
