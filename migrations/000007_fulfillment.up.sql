@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS shipment_events (
 );
 CREATE INDEX IF NOT EXISTS ix_shipment_events ON shipment_events (shipment_id, occurred_at);  -- §۱۵
 
+DROP TRIGGER IF EXISTS trg_fulfillment_updated ON fulfillment_orders;
 CREATE TRIGGER trg_fulfillment_updated BEFORE UPDATE ON fulfillment_orders FOR EACH ROW EXECUTE FUNCTION khabavar_set_updated_at();
 
 COMMIT;

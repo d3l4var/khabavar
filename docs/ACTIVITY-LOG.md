@@ -4627,3 +4627,48 @@ GET  …/media                                 200  total=1
 
 تست‌های Go: `TestPG_ProductMediaCycle` (چرخه، ترتیب `sort_order`، حذف محدود به محصول، نگاشت FK/CHECK/22P02)، `TestAttachProductMedia_Validation` (جدول ردها)، `TestProductMediaHandlers` (سه مسیر + بدنهٔ بد + شناسهٔ خالی)، `TestProductMediaStoreUnconfigured`، `TestPG_MeHandlerReturnsHeldPermissions` (منو و گارد یک جواب می‌دهند، حساب SUSPENDED خالی، uuid بد ۵۰۰ نمی‌شود).
 
+## §۵.۴۱ — [DEP] Dockerfile، compose، و `khabavar migrate` که دو نقص واقعی را بیرون آورد
+
+مسیر استقرار تا امروز یک اسکریپت dev بود (`scripts/dev-serve.sh`): چهار اپ روی چهار پورت، API روی ۸۰۹۹، و هیچ راهی برای آوردن همان چیز روی یک ماشین دیگر. این batch آن فاصله را می‌بندد.
+
+### آنچه ساخته شد
+
+- **`Dockerfile` سه‌مرحله‌ای**: `node:22-alpine` چهار اپ را می‌سازد، `golang:1.25-alpine` باینری را با `CGO_ENABLED=0 -trimpath -ldflags="-s -w"` می‌سازد، و `alpine:3.20` + nginx اجرا می‌کند. یک ایمیج، سه unit — چون `cmd/khabavar` روی `KH_ROLE` dispatch می‌کند (ADR-DB-002) و سه ایمیج جدا یعنی سه نسخه که می‌توانند از هم دور شوند.
+- **`deploy/nginx.conf`**: چهار server block (۸۰۸۰–۸۰۸۳) با history fallback برای هر SPA، کش طولانی برای `assets/`، `no-cache` برای shell، و `X-Robots-Tag: noindex` روی پنل.
+- **`deploy/entrypoint.sh`**: اگر هر یک از دو پروسه (nginx، باینری) بمیرد کانتینر می‌میرد — nginx زنده با API مرده یعنی پنلی که باز می‌شود و هر درخواستش شکست می‌خورد، و آن شبیه باگ فرانت‌اند دیده می‌شود.
+- **`deploy/docker-compose.yml`**: `db` (postgres:16 + healthcheck)، `migrate` (یک‌بار، `service_completed_successfully`)، و سه unit از همان ایمیج. هیچ رمزی پیش‌فرض ندارد: `${KH_TOKEN_SIGNING_KEY:?}` و `${KH_DB_PASSWORD:?}` باعث می‌شوند compose بدون آن‌ها بالا نیاید.
+
+### نقص ۱ — `migrate` به رمزی نیاز داشت که استفاده نمی‌کرد
+
+اولین اجرا: `config: KH_TOKEN_SIGNING_KEY must be at least 32 characters, got 0`. کل `config.Load()` برای یک مرحلهٔ schema اجرا می‌شد. حالا subcommand **قبل از** `config.Load()` جواب می‌دهد و فقط `KH_DB_URL` می‌خواند.
+
+### نقص ۲ — migrationها idempotent نبودند، و کامنت خلافش را ادعا می‌کرد
+
+`migrations/migrate.go` نوشته بود «همهٔ migrationها IF NOT EXISTS نوشته شده‌اند، پس اجرای دوباره امن است». **غلط بود.** اجرای دوم روی دیتابیس موجود:
+
+```
+apply 000001_identity: ERROR: trigger "trg_customers_updated" for relation "customers" already exists (42710)
+apply 000006_commerce: ERROR: constraint "fk_reservations_order_item" ... already exists (42710)
+apply 000016_return_requests: ERROR: relation "return_requests" already exists (42P07)
+```
+
+یعنی `khabavar migrate` روی هر دیتابیس **دقیقاً یک بار** کار می‌کرد — و مرحلهٔ deploy که در compose هر بار اجرا می‌شود، در استقرار دوم می‌شکست.
+
+دو رفع، هر دو لازم:
+1. **ledger `schema_migrations`** در `ApplyAll`: هر migration بعد از اجرا ثبت می‌شود و اجرای بعدی رد می‌شود. در همان schema می‌نشیند، پس جداسازی schema در `testpg` دست‌نخورده می‌ماند.
+2. **statementهای غیر idempotent idempotent شدند** — چون اولین اجرا روی دیتابیسی که ledger ندارد باید موفق شود: ۱۵ `CREATE TRIGGER` (با `DROP TRIGGER IF EXISTS` قبلش)، ۴ `ADD CONSTRAINT` (با `DROP CONSTRAINT IF EXISTS`)، و `CREATE TABLE`/`CREATE INDEX` در 000016.
+
+### شاهد
+
+```
+دیتابیس تازه (khabavar_docker_fresh):
+  migrate → 16 migration اعمال شد
+  ledger=16 · roles=10 · permissions=24 · topics=11 · categories=10 · admin_users=0
+  (صفر حساب کارمند عمدی است — seed پایه هیچ رمزی حمل نمی‌کند)
+
+دیتابیس موجود بدون ledger (khabavar_docker_test) — اجرای دوم:
+  ... applied 000016 · "migrate: schema and baseline seed applied"
+اجرای سوم:
+  "migrate: schema and baseline seed applied"   ← هیچ migration‌ای اعمال نشد (no-op)
+  ledger=16
+```

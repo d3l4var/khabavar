@@ -132,18 +132,24 @@ CREATE TABLE IF NOT EXISTS refunds (
 CREATE INDEX IF NOT EXISTS ix_refunds_order ON refunds (order_id, created_at DESC);
 
 -- ── اتصال FKهای معلق ماژول‌های قبلی (ترتیب Migration طبق DB v2 §۱۶) ──
+ALTER TABLE inventory_reservations DROP CONSTRAINT IF EXISTS fk_reservations_order_item;
 ALTER TABLE inventory_reservations
     ADD CONSTRAINT fk_reservations_order_item
     FOREIGN KEY (order_item_id) REFERENCES order_items(id) ON DELETE RESTRICT;
+ALTER TABLE order_financial_snapshots DROP CONSTRAINT IF EXISTS fk_fin_snapshots_order;
 ALTER TABLE order_financial_snapshots
     ADD CONSTRAINT fk_fin_snapshots_order
     FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE RESTRICT;
+ALTER TABLE order_financial_snapshots DROP CONSTRAINT IF EXISTS fk_fin_snapshots_order_item;
 ALTER TABLE order_financial_snapshots
     ADD CONSTRAINT fk_fin_snapshots_order_item
     FOREIGN KEY (order_item_id) REFERENCES order_items(id) ON DELETE RESTRICT;
 
-CREATE TRIGGER trg_carts_updated    BEFORE UPDATE ON carts    FOR EACH ROW EXECUTE FUNCTION khabavar_set_updated_at();
-CREATE TRIGGER trg_cart_items_upd   BEFORE UPDATE ON cart_items FOR EACH ROW EXECUTE FUNCTION khabavar_set_updated_at();
-CREATE TRIGGER trg_orders_updated   BEFORE UPDATE ON orders   FOR EACH ROW EXECUTE FUNCTION khabavar_set_updated_at();
+DROP TRIGGER IF EXISTS trg_carts_updated ON carts;
+CREATE TRIGGER trg_carts_updated BEFORE UPDATE ON carts    FOR EACH ROW EXECUTE FUNCTION khabavar_set_updated_at();
+DROP TRIGGER IF EXISTS trg_cart_items_upd ON cart_items;
+CREATE TRIGGER trg_cart_items_upd BEFORE UPDATE ON cart_items FOR EACH ROW EXECUTE FUNCTION khabavar_set_updated_at();
+DROP TRIGGER IF EXISTS trg_orders_updated ON orders;
+CREATE TRIGGER trg_orders_updated BEFORE UPDATE ON orders   FOR EACH ROW EXECUTE FUNCTION khabavar_set_updated_at();
 
 COMMIT;

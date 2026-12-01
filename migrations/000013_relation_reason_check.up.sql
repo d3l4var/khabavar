@@ -6,6 +6,7 @@
 
 BEGIN;
 
+ALTER TABLE product_article_relations DROP CONSTRAINT IF EXISTS chk_relation_reason_not_blank;
 ALTER TABLE product_article_relations
     ADD CONSTRAINT chk_relation_reason_not_blank
     CHECK (btrim(relation_reason) <> '');

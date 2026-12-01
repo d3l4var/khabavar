@@ -150,9 +150,13 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-CREATE TRIGGER trg_customers_updated      BEFORE UPDATE ON customers FOR EACH ROW EXECUTE FUNCTION khabavar_set_updated_at();
-CREATE TRIGGER trg_addresses_updated      BEFORE UPDATE ON customer_addresses FOR EACH ROW EXECUTE FUNCTION khabavar_set_updated_at();
-CREATE TRIGGER trg_admin_users_updated    BEFORE UPDATE ON admin_users FOR EACH ROW EXECUTE FUNCTION khabavar_set_updated_at();
-CREATE TRIGGER trg_oauth_clients_updated  BEFORE UPDATE ON oauth_clients FOR EACH ROW EXECUTE FUNCTION khabavar_set_updated_at();
+DROP TRIGGER IF EXISTS trg_customers_updated ON customers;
+CREATE TRIGGER trg_customers_updated BEFORE UPDATE ON customers FOR EACH ROW EXECUTE FUNCTION khabavar_set_updated_at();
+DROP TRIGGER IF EXISTS trg_addresses_updated ON customer_addresses;
+CREATE TRIGGER trg_addresses_updated BEFORE UPDATE ON customer_addresses FOR EACH ROW EXECUTE FUNCTION khabavar_set_updated_at();
+DROP TRIGGER IF EXISTS trg_admin_users_updated ON admin_users;
+CREATE TRIGGER trg_admin_users_updated BEFORE UPDATE ON admin_users FOR EACH ROW EXECUTE FUNCTION khabavar_set_updated_at();
+DROP TRIGGER IF EXISTS trg_oauth_clients_updated ON oauth_clients;
+CREATE TRIGGER trg_oauth_clients_updated BEFORE UPDATE ON oauth_clients FOR EACH ROW EXECUTE FUNCTION khabavar_set_updated_at();
 
 COMMIT;

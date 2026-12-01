@@ -136,9 +136,13 @@ CREATE TABLE IF NOT EXISTS product_media (
 );
 CREATE INDEX IF NOT EXISTS ix_product_media_product ON product_media (product_id, sort_order);
 
-CREATE TRIGGER trg_brands_updated    BEFORE UPDATE ON brands    FOR EACH ROW EXECUTE FUNCTION khabavar_set_updated_at();
+DROP TRIGGER IF EXISTS trg_brands_updated ON brands;
+CREATE TRIGGER trg_brands_updated BEFORE UPDATE ON brands    FOR EACH ROW EXECUTE FUNCTION khabavar_set_updated_at();
+DROP TRIGGER IF EXISTS trg_categories_updated ON categories;
 CREATE TRIGGER trg_categories_updated BEFORE UPDATE ON categories FOR EACH ROW EXECUTE FUNCTION khabavar_set_updated_at();
-CREATE TRIGGER trg_products_updated  BEFORE UPDATE ON products  FOR EACH ROW EXECUTE FUNCTION khabavar_set_updated_at();
-CREATE TRIGGER trg_variants_updated  BEFORE UPDATE ON product_variants FOR EACH ROW EXECUTE FUNCTION khabavar_set_updated_at();
+DROP TRIGGER IF EXISTS trg_products_updated ON products;
+CREATE TRIGGER trg_products_updated BEFORE UPDATE ON products  FOR EACH ROW EXECUTE FUNCTION khabavar_set_updated_at();
+DROP TRIGGER IF EXISTS trg_variants_updated ON product_variants;
+CREATE TRIGGER trg_variants_updated BEFORE UPDATE ON product_variants FOR EACH ROW EXECUTE FUNCTION khabavar_set_updated_at();
 
 COMMIT;

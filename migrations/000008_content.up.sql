@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS product_article_relations (
 );
 CREATE INDEX IF NOT EXISTS ix_par_article ON product_article_relations (article_id);
 
+DROP TRIGGER IF EXISTS trg_articles_updated ON articles;
 CREATE TRIGGER trg_articles_updated BEFORE UPDATE ON articles FOR EACH ROW EXECUTE FUNCTION khabavar_set_updated_at();
 
 COMMIT;

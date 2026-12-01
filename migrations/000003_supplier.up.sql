@@ -84,7 +84,9 @@ CREATE TABLE IF NOT EXISTS supplier_evaluations (
 );
 CREATE INDEX IF NOT EXISTS ix_supplier_eval ON supplier_evaluations (supplier_id, evaluation_date DESC);
 
-CREATE TRIGGER trg_suppliers_updated   BEFORE UPDATE ON suppliers   FOR EACH ROW EXECUTE FUNCTION khabavar_set_updated_at();
+DROP TRIGGER IF EXISTS trg_suppliers_updated ON suppliers;
+CREATE TRIGGER trg_suppliers_updated BEFORE UPDATE ON suppliers   FOR EACH ROW EXECUTE FUNCTION khabavar_set_updated_at();
+DROP TRIGGER IF EXISTS trg_sup_variants_update ON supplier_variants;
 CREATE TRIGGER trg_sup_variants_update BEFORE UPDATE ON supplier_variants FOR EACH ROW EXECUTE FUNCTION khabavar_set_updated_at();
 
 COMMIT;

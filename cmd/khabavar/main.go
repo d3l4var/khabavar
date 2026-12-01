@@ -40,6 +40,20 @@ import (
 )
 
 func main() {
+	// `khabavar migrate` applies the embedded schema and baseline seed, then exits. It runs
+	// before the units start (deploy/docker-compose.yml) and needs only KH_DB_URL — demanding
+	// the token signing key here would make the deploy step fail in a fresh environment for a
+	// secret it never uses.
+	if len(os.Args) > 1 && os.Args[1] == "migrate" {
+		logger := khlog.New("info")
+		if err := runMigrate(logger); err != nil {
+			logger.Error("migrate", "err", err)
+			os.Exit(1)
+		}
+		logger.Info("migrate: schema and baseline seed applied")
+		return
+	}
+
 	cfg, err := config.Load()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "config: %v\n", err)

@@ -1,0 +1,15 @@
+# Build context: the repository root. Everything the image builds from must stay; the rest is
+# noise that would make every build cache miss.
+.git
+.dev-serve
+docs
+web/*/dist
+web/storybook-static
+web/node_modules
+**/node_modules
+*.md
+!README.md
+*.log
+.env
+.env.*
+deploy/docker-compose.yml

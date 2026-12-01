@@ -1,0 +1,102 @@
+# docker-compose.yml — PostgreSQL plus the three units from one image.
+#
+# The unit split is for independent restart and resource isolation, not code separation
+# (ADR-DB-002): identity, api and worker all run the same binary with a different KH_ROLE.
+#
+# Before the first start:
+#   export KH_TOKEN_SIGNING_KEY="$(openssl rand -hex 32)"
+#   docker compose up -d --build
+#
+# The `migrate` service applies the embedded migrations and the baseline seed (roles,
+# permissions, topics, categories) and exits. The baseline creates NO staff accounts on
+# purpose — provision the first admin out-of-band (see scripts/dev/002_dev_admin.sql for the
+# shape, never its password).
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: khabavar
+      POSTGRES_PASSWORD: ${KH_DB_PASSWORD:?set KH_DB_PASSWORD before starting}
+      POSTGRES_DB: khabavar
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U khabavar -d khabavar"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["migrate"]
+    environment:
+      KH_DB_URL: postgres://khabavar:${KH_DB_PASSWORD}@db:5432/khabavar?sslmode=disable
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  identity:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment: &unit-env
+      KH_ROLE: identity
+      KH_DB_URL: postgres://khabavar:${KH_DB_PASSWORD}@db:5432/khabavar?sslmode=disable
+      KH_TOKEN_SIGNING_KEY: ${KH_TOKEN_SIGNING_KEY:?set KH_TOKEN_SIGNING_KEY before starting}
+      KH_HTTP_ADDR: ":8099"
+      KH_PAYMENT_ADAPTER: ${KH_PAYMENT_ADAPTER:-mock}
+      KH_SMS_ADAPTER: ${KH_SMS_ADAPTER:-mock}
+      KH_STORAGE_ADAPTER: ${KH_STORAGE_ADAPTER:-local}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      <<: *unit-env
+      KH_ROLE: api
+      # The apps are separate origins, so every one of them must be in the CORS list.
+      KH_CORS_EXTRA_ORIGINS: ${KH_CORS_EXTRA_ORIGINS:-http://localhost:8080,http://localhost:8081,http://localhost:8082,http://localhost:8083}
+      KH_OIDC_ISSUER: ${KH_OIDC_ISSUER:-http://localhost:8099}
+    ports:
+      - "8099:8099"   # API
+      - "8080:8080"   # storefront
+      - "8081:8081"   # shop
+      - "8082:8082"   # admin panel
+      - "8083:8083"   # magazine
+    volumes:
+      - media:/var/lib/khabavar/media
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8099/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      <<: *unit-env
+      KH_ROLE: worker
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  media:
