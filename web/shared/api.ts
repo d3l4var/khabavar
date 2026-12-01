@@ -842,3 +842,22 @@ export async function adminFulfillmentAction(id: string, action: FulfillmentActi
     { method: 'POST' },
   )
 }
+
+// ── pricing approval queue (C.2) ──────────────────────────────────────────────
+export type PendingPriceRow = {
+  id: string
+  variant_id: string
+  sku: string
+  product_id: string
+  product_title: string
+  selling_price: number
+  currency: string
+  valid_from: string
+  created_at: string
+}
+
+export async function adminListPendingPriceRecords(page = 1, pageSize = 20) {
+  return adminRequest<{ data: PendingPriceRow[]; page: number; page_size: number; total: number }>(
+    `/admin/price-records/pending?page=${page}&page_size=${pageSize}`,
+  )
+}

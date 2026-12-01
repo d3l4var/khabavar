@@ -22,6 +22,7 @@ import { FulfillmentScreen } from './screens/FulfillmentScreen'
 import { LoginScreen } from './screens/LoginScreen'
 import { OrdersScreen } from './screens/OrdersScreen'
 import { ProductsScreen } from './screens/ProductsScreen'
+import { PricingScreen } from './screens/PricingScreen'
 import { ReturnsScreen } from './screens/ReturnsScreen'
 import { RolesScreen } from './screens/RolesScreen'
 import { StockScreen } from './screens/StockScreen'
@@ -37,6 +38,7 @@ const NAV = [
   { label: 'سفارش‌ها', href: '#/orders' },
   { label: 'محصولات', href: '#/products' },
   { label: 'تأمین‌کنندگان', href: '#/suppliers' },
+  { label: 'قیمت‌گذاری', href: '#/pricing' },
   { label: 'انبار', href: '#/stock' },
   { label: 'مرجوعی‌ها', href: '#/returns' },
   { label: 'ارسال', href: '#/fulfillment' },
@@ -155,6 +157,9 @@ function App() {
       break
     case 'topics':
       screen = <TopicsScreen />
+      break
+    case 'pricing':
+      screen = <PricingScreen />
       break
     case 'suppliers':
       screen = <SuppliersScreen />

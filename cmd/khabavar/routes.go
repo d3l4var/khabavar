@@ -110,6 +110,7 @@ var adminPermissions = map[string]string{
 	"POST /api/v1/admin/variants/{variantId}/price-records": "pricing.price.approve",
 	"GET /api/v1/admin/variants/{variantId}/price-records":  "pricing.price.approve",
 	"POST /api/v1/admin/price-records/{id}/approve":         "pricing.price.approve",
+	"GET /api/v1/admin/price-records/pending":               "pricing.price.approve",
 	"GET /api/v1/admin/variants/{id}/economics":             "reports.financial.view",
 
 	// ── admin reads (contract: /admin/orders, /admin/audit-logs, /admin/users|roles|permissions) ──
@@ -483,6 +484,7 @@ func mountRoutes(api *apiMux, s services) {
 	api.admin("POST /api/v1/admin/variants/{variantId}/price-records", pricing.CreatePriceRecordHandler(s.pricing))
 	api.admin("GET /api/v1/admin/variants/{variantId}/price-records", pricing.ListPriceRecordsHandler(s.pricing))
 	api.admin("POST /api/v1/admin/price-records/{id}/approve", pricing.ApprovePriceRecordHandler(s.pricing))
+	api.admin("GET /api/v1/admin/price-records/pending", pricing.ListPendingPriceRecordsHandler(s.pricing))
 	api.admin("GET /api/v1/admin/variants/{id}/economics", pricing.UnitEconomicsHandler(s.pricing))
 
 	// ── admin reads ──

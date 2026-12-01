@@ -2012,6 +2012,24 @@ paths:
         "201": { description: ثبت شد — در انتظار تأیید }
         "400": { $ref: "#/components/responses/BadRequest" }
 
+  /admin/price-records/pending:
+    get:
+      operationId: getAdminPriceRecordsPending
+      tags: [admin-pricing]
+      summary: صف تأیید قیمت
+      description: >-
+        مجوز pricing.price.approve. هر رکورد قیمتی که approved_by ندارد، با زمینهٔ محصول و SKU —
+        تأییدکننده نباید برای پیدا کردن قیمت‌های در انتظار، محصول‌ها را یکی‌یکی باز کند.
+      security:
+        - oauth2: [staff]
+      parameters:
+        - { name: page, in: query, required: false, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: page_size, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200": { description: پاسخ موفق }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
   /admin/price-records/{priceRecordId}/approve:
     post:
       operationId: postAdminPriceRecordsPriceRecordIdApprove
