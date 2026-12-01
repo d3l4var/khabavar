@@ -20,6 +20,7 @@ import { AuditScreen } from './screens/AuditScreen'
 import { DashboardScreen } from './screens/DashboardScreen'
 import { CategoriesScreen } from './screens/CategoriesScreen'
 import { UsersScreen } from './screens/UsersScreen'
+import { MediaScreen } from './screens/MediaScreen'
 import { FulfillmentScreen } from './screens/FulfillmentScreen'
 import { LoginScreen } from './screens/LoginScreen'
 import { OrdersScreen } from './screens/OrdersScreen'
@@ -42,6 +43,7 @@ const NAV = [
   { label: 'تأمین‌کنندگان', href: '#/suppliers' },
   { label: 'قیمت‌گذاری', href: '#/pricing' },
   { label: 'دسته‌بندی‌ها', href: '#/categories' },
+  { label: 'رسانه', href: '#/media' },
   { label: 'انبار', href: '#/stock' },
   { label: 'مرجوعی‌ها', href: '#/returns' },
   { label: 'ارسال', href: '#/fulfillment' },
@@ -161,6 +163,9 @@ function App() {
       break
     case 'topics':
       screen = <TopicsScreen />
+      break
+    case 'media':
+      screen = <MediaScreen />
       break
     case 'categories':
       screen = <CategoriesScreen />

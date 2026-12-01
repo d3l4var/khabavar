@@ -86,6 +86,7 @@ var adminPermissions = map[string]string{
 
 	// ── media (catalog owners) ──
 	"POST /api/v1/admin/media":        "catalog.product.edit",
+	"GET /api/v1/admin/media":         "catalog.product.edit",
 	"DELETE /api/v1/admin/media/{id}": "catalog.product.edit",
 
 	// ── supply panel (R-07 admin-supply) ──
@@ -430,6 +431,7 @@ func mountRoutes(api *apiMux, s services) {
 
 	// ── media (P5f) ──
 	api.admin("POST /api/v1/admin/media", media.UploadHandler(s.media))
+	api.admin("GET /api/v1/admin/media", media.ListAssetsHandler(s.media))
 	api.public("GET /api/v1/media/{id}", media.GetAssetHandler(s.media))
 	api.public("GET /api/v1/media/{id}/content", media.GetContentHandler(s.media))
 	api.admin("DELETE /api/v1/admin/media/{id}", media.DeleteHandler(s.media))

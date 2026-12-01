@@ -176,6 +176,12 @@ func CreateAdminUserHandler(store *AdminStore) http.HandlerFunc {
 // editable here: a credential change needs its own audited flow.
 func UpdateAdminUserHandler(store *AdminStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// An empty id reached the store and came back as a 500 for what is plainly a bad
+		// request. The panel never sends one, but a 500 here is a lie about what happened.
+		if r.PathValue("id") == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"error": "id required", "code": "invalid_id"})
+			return
+		}
 		var req struct {
 			FullName string    `json:"full_name"`
 			Status   string    `json:"status"`

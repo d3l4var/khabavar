@@ -929,3 +929,53 @@ export async function adminUpdateAdminUser(
     body: JSON.stringify(patch),
   })
 }
+
+// ── media library (C.2) ───────────────────────────────────────────────────────
+export type AdminMediaAsset = {
+  id: string
+  media_type: string
+  storage_key: string
+  alt_text: string
+  created_at: string
+}
+
+export async function adminListMedia(mediaType = '', page = 1, pageSize = 20) {
+  const q = new URLSearchParams({ page: String(page), page_size: String(pageSize) })
+  if (mediaType) q.set('media_type', mediaType)
+  return adminRequest<{ data: AdminMediaAsset[]; total: number; page: number; page_size: number }>(
+    `/admin/media?${q.toString()}`,
+  )
+}
+
+// Upload is multipart, so it cannot go through adminRequest: that helper sets a JSON
+// Content-Type, and a FormData body needs the browser's own boundary.
+export async function adminUploadMedia(file: File, mediaType: string, altText: string) {
+  const token = adminToken()
+  const fd = new FormData()
+  fd.append('media_type', mediaType)
+  fd.append('alt_text', altText)
+  fd.append('file', file)
+  const res = await fetch(`${BASE}/admin/media`, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: fd,
+  })
+  if (!res.ok) {
+    let message = `خطای ${res.status}`
+    try {
+      const body = (await res.json()) as { error?: string }
+      if (body.error && res.status < 500) message = body.error
+    } catch {
+      /* non-JSON */
+    }
+    throw new ApiError(res.status, 'upload_failed', message)
+  }
+  return (await res.json()) as { data: AdminMediaAsset }
+}
+
+export async function adminDeleteMedia(id: string) {
+  return adminRequest<{ ok: boolean }>(`/admin/media/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
