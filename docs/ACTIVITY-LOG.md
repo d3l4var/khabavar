@@ -4697,3 +4697,18 @@ panel deep link    200  (history fallback)
 login via nginx    200  access_token …
 ```
 
+## §۵.۴۳ — [TEST] commerce: ۹۰.۶٪ → ۹۲.۱٪، با دو تست که هر دو یک چیز واقعی گرفتند
+
+بافر لازم قبل از B2B بود: با اضافه‌شدن ستون `channel` به `orders` در فاز ۵.۲ کد commerce رشد می‌کند و حاشیه ناپدید می‌شود.
+
+**۱. `TestPG_ClosedPoolSweep`** — همان الگویی که در ماژول‌های دیگر جواب داد: pool را می‌بندیم و بعد **هر** متد store و **هر** entry point سرویس را از یک map صدا می‌زنیم و می‌گوییم هر کدام باید خطا بدهد. ۳۱ متد store + ۲۴ متد سرویس، ~۶۰ خط. یک بار اجرا: ۹۰.۶ → ۹۱.۳.
+
+دو مورد اولش «خطا نداد» و هر دو درست بودند، نه باگ: `MergeCarts(guest, guest)` عمداً با شناسهٔ یکسان `nil` می‌دهد، و `OrderStats` بدون stats store عمداً داشبورد خالی می‌دهد. تست اصلاح شد تا مسیر واقعی را بزند (دو شناسهٔ متفاوت؛ `SetStatsStore`).
+
+**۲. `TestPaymentWebhook_Refusals` + `TestConfirmPaymentForOrder_Branches`** — جدول ردها برای callback درگاه و مسیر تأیید سفارش: بدنهٔ ناخوانا ۴۰۰، امضای غایب/غلط ۴۰۱، JSON بد ۴۰۰، `provider_reference` غایب ۴۰۰، مرجع ناشناس **۲۰۲ ignored** (درگاه تا 2xx رتری می‌کند)، سفارش پرداخت‌شده ۲۰۰ `already_confirmed`، سفارش ناپدید ۲۰۲، خطای تأیید ۵۰۰؛ و در سطح سرویس: سفارش ناشناس، سفارش در وضعیت غیرمنتظره، «intent فعال نیست ولی سفارش PAID شد» (همان interleaving که آن branch برایش نوشته شده)، «intent فعال نیست و چیزی settle نشده»، خطای خواندن intent، و باخت race در `UpdateOrderPaid` که باید `ErrAlreadyPaid` بدهد نه ۵۰۰.
+
+```
+go test -cover ./internal/modules/commerce/   92.1% of statements   (بود: 90.6%)
+```
+
+هر ۲۲ زیرتست سبز.
