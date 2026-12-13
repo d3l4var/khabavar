@@ -79,7 +79,10 @@ def main():
     # 3) Static apps need a history fallback, or every client route 404s on refresh.
     with open(CONF, encoding="utf-8") as f:
         conf = f.read()
-    servers = conf.count("server_name")
+    # فقط بلوک‌های 443 اپ سرو می‌کنند؛ بلوک‌های پورت ۸۰ فقط ACME و ریدایرکت‌اند و
+    # try_files ندارند (و نباید داشته باشند). شمردن server_name همهٔ بلوک‌ها این گیت را
+    # روی یک کانفیگ درست قرمز می‌کرد.
+    servers = len(re.findall(r"listen\s+443", conf))
     fallbacks = conf.count("try_files $uri $uri/ /index.html")
     if fallbacks < servers:
         problems.append(f"{servers} server blocks but only {fallbacks} SPA fallbacks")

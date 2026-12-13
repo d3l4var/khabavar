@@ -4883,3 +4883,105 @@ pass 3 · fail 0 · PRE-DEPLOY: clean
 
 یعنی ورود ادمین (که بررسی سوم لازم دارد)، migration تکراری و کد ۴۰۴ اختصاصی، همه با نقش
 `app_runtime` کار می‌کنند — همان چیزی که تا امروز فقط با superuser آزموده شده بود.
+
+## §۵.۴۶ — [DEP] تمرین کامل استقرار روی یک Ubuntu تازه: ۸ نقص که فقط اجرا نشانشان می‌داد
+
+سرور خریده نشده، پس همان چیزی که روی ابرک اجرا می‌شود روی یک کانتینر **Ubuntu 24.04.5 تازه**
+(`khabavar-prov`، ۴ هسته / ۳.۸GB — نزدیک به هدف 2/4/50) اجرا شد: provision → نقش‌های DB →
+باینری → سه unit → nginx با گواهی self-signed → گیت استقرار → بکاپ → تمرین بازیابی.
+
+نتیجه: هشت نقص در artifactهای خودمان. هیچ‌کدام با build/vet/test دیده نمی‌شدند.
+
+### ۱. `provision-arvancloud.sh` روی تصویر بدون openssh-server می‌مرد
+```
+deploy/scripts/provision-arvancloud.sh: line 86: sshd: command not found
+```
+`sshd -t && systemctl reload ssh || systemctl reload sshd` با `set -e` کل اسکریپت را متوقف
+می‌کرد — یعنی فایروال، سرویس‌های نگه‌داری و swap هرگز اجرا نمی‌شدند. حالا اگر `sshd` نباشد
+هشدار می‌دهد و ادامه می‌دهد.
+
+### ۲. `ufw allow OpenSSH` پروفایل را پیدا نمی‌کرد
+```
+ERROR: Could not find a profile matching 'OpenSSH'
+```
+پروفایل OpenSSH فقط با نصب openssh-server ساخته می‌شود. به `ufw allow 22/tcp` تغییر کرد.
+
+### ۳. `wire-db-roles.sh` با root نمی‌توانست به postgres وصل شود
+پیش‌فرض نصب اوبونتو peer auth است و root با آن رد می‌شود؛ `KH_SUPER_DSN` پیش‌فرض هم همین را
+فرض کرده بود. حالا اگر DSN داده نشود، psql با `runuser -u postgres` اجرا می‌شود.
+
+### ۴. PostgreSQL ۱۶: نقش سازنده خودش عضو نقش ساخته‌شده می‌شود
+```
+ERROR:  role "khabavar_owner" is a member of role "db_migrator"
+```
+چون migration 000010 با نقش مالک اجرا می‌شود و مالک CREATEROLE دارد، PG16 مالک را به‌طور
+خودکار عضو هر چهار نقش ساخته‌شده می‌کند (WITH ADMIN OPTION) — و `GRANT owner TO db_migrator`
+بعدش چرخه می‌سازد. رفع: `REVOKE db_migrator, app_runtime, reporting_reader, backup_operator
+FROM owner` قبل از GRANT.
+
+### ۵. کانفیگ nginx روی اوبونتو هرگز `nginx -t` را پاس نمی‌کرد
+دو نقص جدا:
+```
+[emerg] "ssl_prefer_server_ciphers" directive is duplicate in khabavar.conf:28
+```
+`/etc/nginx/nginx.conf` اوبونتو همین `ssl_protocols`/`ssl_prefer_server_ciphers` را در سطح http
+دارد؛ تکرار در همان سطح fatal است. حالا نسخه‌ها در هر بلوک ۴۴۳ override می‌شوند (و TLSv1/1.1
+که اوبونتو روشن گذاشته خاموش می‌شود).
+و مهم‌تر: کانفیگ هیچ `ssl_certificate` نداشت، پس nginx تا ابد بالا نمی‌آمد. گواهی به هر چهار
+بلوک اضافه شد و ترتیب استقرار عوض شد: اول `certbot certonly --standalone`، بعد nginx.
+
+### ۶. `/healthz` و `/readyz` از پشت nginx وجود نداشتند
+ران‌بوک می‌گفت `curl https://khabavar.ir/healthz` — ولی nginx این مسیر را به SPA می‌داد
+(`000`/`403`). دو `location = /healthz` و `/readyz` به هر چهار بلوک اضافه شد.
+
+### ۷. worker با env نمونهٔ خودش هرگز بالا نمی‌آمد
+```
+config: KH_TOKEN_SIGNING_KEY must be at least 32 characters, got 0
+```
+config این کلید را برای هر سه نقش اجباری می‌داند ولی `khabavar-worker.env.example` آن را
+نداشت. اضافه شد (باید با api و identity یکی باشد).
+
+### ۸. `backup.sh` و `restore.sh` هر دو خراب بودند
+- `pg_dump` بدون اتصال → peer auth به‌عنوان root → `role "root" does not exist`.
+- خروجی custom دوباره gzip می‌شد و `.sql.gz` نام می‌گرفت (custom خودش فشرده است).
+- `restore.sh` با `gunzip -c | pg_restore` (ناسازگار)، `dropdb` بدون اتصال، و
+  `./bin/khabavar-migrate up` — چنین باینری و چنین زیرفرمانی وجود ندارد.
+- بازیابی، دسترسی‌های app_runtime را برنمی‌گرداند (dump با `--no-privileges` گرفته می‌شود).
+- و در تمرین: `pg_restore` با نقش postgres اجرا می‌شد و migration بعدی با
+  `permission denied for table schema_migrations` می‌افتاد.
+
+هر دو بازنویسی شدند: بکاپ با نقش `backup_operator`، فرمت custom، بررسی سالم بودن آرشیو با
+`pg_restore --list`، هشدار صریح وقتی بکاپ خارج از سرور نمی‌رود؛ بازیابی با DSN مالک،
+`--exit-on-error`، migration با `khabavar migrate`، و اجرای دوبارهٔ `wire-db-roles.sh` برای
+برگرداندن دسترسی‌ها.
+
+### شاهد — تمرین کامل، همه سبز
+
+```
+provision-arvancloud.sh                     EXIT=0  (PG 16.16 · ufw 22/80/443 · fail2ban · chrony)
+wire-db-roles.sh                            DB ROLES: wired and proven (۶ PASS)
+systemctl is-active api identity worker     active active active
+:8080 /8081 /8082  /healthz · /readyz       200 · 200 · 200
+nginx -t                                    test is successful
+GET /healthz            (via nginx)         200
+GET /api/v1/categories  (via nginx)         200  application/json
+GET /oauth/authorize    (no params)         400   ← هندلر اجرا شد، نه 404
+GET / (admin SPA)                           200
+GET /products/<uuid>    (SPA deep link)     200
+GET / on port 80                            301
+pre-deploy-check.sh                          pass 3 · fail 0 · PRE-DEPLOY: clean
+backup.sh                                    ok: 156K · 56 جدول داده (integrated: pg_restore --list)
+restore.sh (drill → khabavar_drill)          pg_restore ok · migrate ok · grants ok · readyz 200×3
+دادهٔ بازیابی‌شده                             ledger=16 roles=10 permissions=24 topics=11
+                                             categories=10 admin_users=3 tables=56
+```
+
+### گیت هم اصلاح شد
+`audit-nginx.py` تعداد server blockها را با `conf.count("server_name")` می‌شمرد؛ با اضافه‌شدن
+چهار بلوک پورت ۸۰ (که عمداً `try_files` ندارند) این گیت روی یک کانفیگ **درست** قرمز می‌شد.
+حالا فقط بلوک‌های ۴۴۳ شمرده می‌شوند: `NGINX ROUTING: clean (9 identity routes, 4 servers)`.
+
+### آنچه هنوز باز است
+- خرید ابرک. تمرین روی کانتینر بود، نه روی ابر آروان؛ تفاوت‌های واقعی باقی‌مانده: certbot واقعی
+  (DNS باید اول باشد)، فایروال شبکهٔ آروان، و Object Storage.
+- `provision-arvancloud.sh` روی تصویر ابرک آروان (که openssh-server دارد) هنوز اجرا نشده.

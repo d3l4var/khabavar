@@ -29,7 +29,7 @@ KH_DB_NAME="${KH_DB_NAME:-khabavar}"
 KH_OWNER_ROLE="${KH_OWNER_ROLE:-khabavar_owner}"
 KH_CRED_FILE="${KH_CRED_FILE:-/etc/khabavar/db-credentials.env}"
 KH_BINARY="${KH_BINARY:-/opt/khabavar/bin/khabavar}"
-KH_SUPER_DSN="${KH_SUPER_DSN:-postgres://postgres@/postgres?host=/var/run/postgresql}"
+KH_SUPER_DSN="${KH_SUPER_DSN:-}"
 KH_ROTATE_PASSWORDS="${KH_ROTATE_PASSWORDS:-0}"
 
 say()  { printf '\n== %s\n' "$*"; }
@@ -71,7 +71,16 @@ chmod 600 "$KH_CRED_FILE"
 # shellcheck disable=SC1090
 . "$KH_CRED_FILE"
 
-psu() { psql "$KH_SUPER_DSN" -v ON_ERROR_STOP=1 -q -At "$@"; }
+# سوپریوزر: پیش‌فرض نصب رسمی Ubuntu، peer auth روی سوکت با کاربر postgres است — و root با
+# peer auth رد می‌شود. پس اگر KH_SUPER_DSN داده نشده باشد psql را به‌عنوان postgres اجرا
+# می‌کنیم، نه با رمز حدسی.
+psu() {
+  if [ -n "$KH_SUPER_DSN" ]; then
+    psql "$KH_SUPER_DSN" -v ON_ERROR_STOP=1 -q -At "$@"
+  else
+    runuser -u postgres -- psql -v ON_ERROR_STOP=1 -q -At "$@"
+  fi
+}
 
 # ── ۲. نقش مالک و دیتابیس ───────────────────────────────────────────────────────────────────
 say "owner role and database"
@@ -101,8 +110,21 @@ fi
 say "login credentials and grants"
 # این بلوک با superuser اجرا می‌شود: GRANT نقش به db_migrator نیاز به ADMIN option دارد و
 # ALTER DEFAULT PRIVILEGES به دیتابیس جاری وابسته است، پس -d صریح است.
-psql "$(super_dsn_for_db)" -v ON_ERROR_STOP=1 -q <<SQL
+if [ -n "$KH_SUPER_DSN" ]; then
+  SUPER_PSQL=(psql "$(super_dsn_for_db)")
+else
+  SUPER_PSQL=(runuser -u postgres -- psql -d "$KH_DB_NAME")
+fi
+"${SUPER_PSQL[@]}" -v ON_ERROR_STOP=1 -q <<SQL
 BEGIN;
+-- REVOKE روی عضویتی که وجود ندارد WARNING می‌دهد و در لاگ شبیه خطا دیده می‌شود.
+SET LOCAL client_min_messages = error;
+-- PostgreSQL ۱۶: نقشی که CREATEROLE دارد و نقشی را می‌سازد، خودش به‌طور خودکار عضو نقش
+-- ساخته‌شده می‌شود (WITH ADMIN OPTION). چون migration 000010 با نقش مالک اجرا می‌شود، مالک
+-- عضو db_migrator/app_runtime/reporting_reader/backup_operator شده است — و همان باعث
+-- خطای چرخه («role khabavar_owner is a member of role db_migrator») روی GRANT بعدی می‌شود.
+REVOKE db_migrator, app_runtime, reporting_reader, backup_operator FROM $KH_OWNER_ROLE;
+
 -- db_migrator: اجرای migration روی آبجکت‌های مالک
 GRANT $KH_OWNER_ROLE TO db_migrator WITH ADMIN OPTION;
 ALTER ROLE db_migrator LOGIN PASSWORD '$KH_MIGRATOR_PASSWORD';

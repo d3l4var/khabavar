@@ -83,18 +83,28 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin prohibit-password
 CONF
-sshd -t && systemctl reload ssh 2>/dev/null || systemctl reload sshd
-info "password login disabled (کلید SSH خودت را قبل از این مرحله تست کن)"
+# تصاویر ابری آروان openssh-server دارند، ولی یک تصویر مینیمال/کانتینر ندارد. نبودن sshd
+# نباید کل provisioning را متوقف کند؛ فقط هشدار بده که سخت‌سازی SSH اعمال نشده.
+if command -v sshd >/dev/null 2>&1; then
+  sshd -t || die "کانفیگ sshd نامعتبر است"
+  systemctl reload ssh 2>/dev/null || systemctl reload sshd
+  info "password login disabled (کلید SSH خودت را قبل از این مرحله تست کن)"
+else
+  info "WARN: sshd نصب نیست — سخت‌سازی SSH اعمال نشد (روی سرور واقعی این اتفاق نمی‌افتد)"
+fi
 
 if [ "${KH_SKIP_FIREWALL:-0}" != "1" ]; then
   say "firewall"
   ufw --force reset >/dev/null
   ufw default deny incoming >/dev/null
   ufw default allow outgoing >/dev/null
-  ufw allow OpenSSH >/dev/null
+  # شمارهٔ پورت، نه نام profile: پروفایل OpenSSH فقط وقتی وجود دارد که openssh-server نصب
+  # باشد، و روی یک تصویر مینیمال نیست — و آن‌وقت کل provisioning می‌ایستاد.
+  ufw allow 22/tcp >/dev/null
   ufw allow 80/tcp >/dev/null
   ufw allow 443/tcp >/dev/null
   ufw --force enable >/dev/null
+  ufw status | sed -n '1p;/^22\|^80\|^443/p'
   info "ufw: 22/80/443 only"
 fi
 

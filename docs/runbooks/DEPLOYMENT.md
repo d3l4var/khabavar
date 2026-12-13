@@ -65,7 +65,7 @@ done
 | متغیر | کجا | مقدار |
 |---|---|---|
 | `KH_DB_URL` | هر سه | `postgres://app_runtime:<رمز>@127.0.0.1:5432/khabavar?sslmode=disable` |
-| `KH_TOKEN_SIGNING_KEY` | api + identity | **یکسان** در هر دو (`openssl rand -hex 32`) |
+| `KH_TOKEN_SIGNING_KEY` | هر سه | **یکسان** در هر سه (`openssl rand -hex 32`)؛ config آن را برای هر نقش اجباری می‌داند و worker بدون آن بالا نمی‌آید |
 | `KH_OIDC_ISSUER` | identity | `https://admin.khabavar.ir` |
 | `KH_PAYMENT_WEBHOOK_SECRET` | api | کلید درگاه — خالی بماند، تأیید پرداخت بسته است |
 | `KH_STORAGE_ADAPTER` | api | `local` یا `s3` (آروان آبجکت استورج) |
@@ -90,20 +90,32 @@ ln -sfn "/var/www/main/release-$ts" /var/www/main/current   # تعویض اتم�
 
 برگشت = بازنشاندن symlink قبلی؛ چند ثانیه، بدون downtime.
 
-## ۵. nginx و TLS
+## ۵. TLS و nginx (ترتیب مهم است)
+
+`deploy/nginx/khabavar.conf` مستقیم به گواهی اشاره می‌کند، پس nginx تا وقتی گواهی نباشد
+بالا نمی‌آید. اول گواهی، بعد nginx:
 
 ```bash
+# ۱. گواهی — nginx هنوز روشن نیست، پس standalone روی پورت ۸۰
+certbot certonly --standalone --non-interactive --agree-tos -m ops@khabavar.ir \
+  -d khabavar.ir -d shop.khabavar.ir -d magazine.khabavar.ir -d admin.khabavar.ir
+
+# ۲. کانفیگ
+install -d /var/www/acme
 install -o root -g root -m 0644 deploy/nginx/khabavar.conf /etc/nginx/sites-available/khabavar.conf
 ln -sfn /etc/nginx/sites-available/khabavar.conf /etc/nginx/sites-enabled/khabavar.conf
 rm -f /etc/nginx/sites-enabled/default
 nginx -t && systemctl reload nginx
 
-certbot --nginx -d khabavar.ir -d shop.khabavar.ir -d magazine.khabavar.ir -d admin.khabavar.ir
+# ۳. تمدید: تایمر certbot + reload بعد از تمدید
+systemctl enable --now certbot.timer
+echo 'deploy-hook = systemctl reload nginx' >> /etc/letsencrypt/cli.ini
 ```
 
-`deploy/nginx/khabavar.conf` چهار server block دارد و در هر چهار، `/api/v1/auth/` و `/oauth/`
-به unit identity و `/api/` به unit api می‌رود. rate limit روی auth/otp: ۱۰ درخواست در دقیقه
-به ازای هر IP (لایهٔ اول؛ سقف نرم‌افزاری ۵ در ساعت لایهٔ دوم است).
+`deploy/nginx/khabavar.conf` هشت بلوک دارد: چهار بلوک پورت ۸۰ (فقط `/.well-known/acme-challenge/`
+و ریدایرکت ۳۰۱) و چهار بلوک ۴۴۳. در هر چهار بلوک ۴۴۳، `/api/v1/auth/` و `/oauth/` به unit
+identity و `/api/` به unit api می‌رود. rate limit روی auth/otp: ۱۰ درخواست در دقیقه به ازای هر
+IP (لایهٔ اول؛ سقف نرم‌افزاری ۵ در ساعت لایهٔ دوم است).
 
 ## ۶. شروع واحدها
 
@@ -117,7 +129,7 @@ systemctl status --no-pager khabavar-identity khabavar-api khabavar-worker
 ## ۷. بررسی سلامت
 
 ```bash
-curl -sf https://khabavar.ir/healthz   && echo ok
+curl -sf https://khabavar.ir/healthz   && echo ok      # از طریق nginx (location = /healthz)
 curl -sf https://khabavar.ir/readyz    && echo ready      # شامل اتصال DB
 curl -sf https://admin.khabavar.ir/api/v1/categories | jq '.data | length'
 curl -s -o /dev/null -w '%{http_code}\n' https://admin.khabavar.ir/            # 200 (SPA)
