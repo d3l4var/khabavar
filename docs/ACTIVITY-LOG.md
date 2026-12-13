@@ -4776,3 +4776,94 @@ scripts/pre-deploy-check.sh   pass 4 · fail 0 · PRE-DEPLOY: clean
 
 - **`gofmt`** روی `pg_error_sweep_test.go` (تراز map) — از خودم؛ اصلاح شد.
 - **`audit-article-statuses.py`** از کامیت `a5d5606` («one screen per file») قرمز بود: نگاشت `TRANSITIONS` به `screens/articleStatus.ts` منتقل شده بود و اسکریپت هنوز `main.tsx` را می‌خواند، پس با «TRANSITIONS not found» می‌مرد. یعنی این گیت هفته‌ها به دلیل اشتباه قرمز بود و کسی ندیدش. حالا `ARTICLE STATUS GATE: clean`.
+
+## §۵.۴۵ — [DEP] بازبینی کامل + سه شکاف استقرار بسته شد (پاسخ به «ادامه بده»)
+
+### بازبینی — ابتدا اثبات وضعیت موجود، بعد کار جدید
+
+```
+HEAD 44f2741 == origin/main 44f2741 · git status: clean
+go build ./... && go vet ./... && gofmt -l .      → خروجی خالی
+go test ./...                                     → ۲۱ بسته ok
+دیتابیس تازه (khabavar_audit_fresh)، migrate      → ۱۶ migration
+اجرای دوم migrate                                 → no-op (idempotent)
+ledger=16 · roles=10 · permissions=24 · topics=11 · categories=10
+admin_users=0 (عمدی) · role_permissions=63 · tables=56
+۸ گیت ایستا                                      → همه clean
+audit-roles.py (سه نقش)                           → all three roles boot and stay isolated
+```
+
+### شکاف ۱ — نقش‌های DB: migration فقط NOLOGIN می‌سازد
+
+`migrations/000010_db_roles.up.sql` چهار نقش را با `NOLOGIN` می‌سازد و تنها
+`GRANT USAGE ON SCHEMA public TO app_runtime` می‌دهد. هیچ `GRANT SELECT/INSERT` و هیچ رمزی
+وجود ندارد. یعنی DEP §۷ («اتصال برنامه فقط با app_runtime») روی یک دیتابیس تازه به برنامه‌ای
+می‌رسد که به schema دست دارد ولی نمی‌تواند بخواند یا بنویسد — و هیچ تستی این را نمی‌بیند، چون
+تست‌ها با superuser وصل می‌شوند.
+
+`deploy/scripts/wire-db-roles.sh` اضافه شد: رمز می‌سازد (`/etc/khabavar/db-credentials.env`،
+root:600)، `khabavar_owner` + دیتابیس را می‌سازد، migration را با نقش مالک اجرا می‌کند، سپس
+`db_migrator` (عضو مالک با ADMIN)، `app_runtime` (DML + sequence + default privileges)،
+`reporting_reader` (فقط SELECT) و `backup_operator` (`pg_read_all_data`) را سیم‌کشی می‌کند.
+
+شاهد — اجرای واقعی روی دیتابیس تازه، با اتصال واقعی هر نقش:
+
+```
+== verify (real connections, not assumptions)
+   PASS  app_runtime: INSERT/UPDATE/SELECT/DELETE
+   PASS  app_runtime: DDL denied
+   PASS  reporting_reader: SELECT
+   PASS  reporting_reader: write denied
+   PASS  backup_operator: pg_dump
+   PASS  db_migrator: inherits owner privileges
+== DB ROLES: wired and proven
+```
+
+و اثبات اینکه خود سرویس با همین نقش حداقل‌دسترسی بالا می‌آید و **می‌نویسد**:
+
+```
+KH_TEST_PG_DSN=postgres://app_runtime:…  audit-roles.py
+  ok api / identity / worker — ROLE AUDIT: all three roles boot and stay isolated
+
+KH_ROLE=identity با DSN app_runtime:
+  GET  /readyz                    200
+  POST /api/v1/auth/otp/request   202 {"status":"sent"}
+  otp_challenges                  ۱ ردیف (نوشته‌شده با app_runtime)
+```
+
+### شکاف ۲ — ران‌بوک استقرار با واحدهای مخزن نمی‌خواند
+
+`docs/runbooks/DEPLOYMENT.md` یک کاربر `khabavar` و یک فایل `/etc/khabavar/env` می‌ساخت، ولی
+سه unit مخزن `User=khabavar-api` / `User=khabavar-worker` و
+`EnvironmentFile=/etc/khabavar/khabavar-<unit>.env` می‌خواهند؛ و migration را با حلقهٔ `psql`
+اعمال می‌کرد نه `khabavar migrate`. اجرای آن نسخه واحدها را بالا نمی‌آورد. ران‌بوک بازنویسی شد:
+سه فایل env، کاربران درست، `/opt/khabavar/bin`، symlink اتمی فرانت‌اندها، چهار server block،
+و گیت `pre-deploy-check.sh`.
+
+### شکاف ۳ — `KH_OIDC_ISSUER` روی دامنه‌ای که وجود ندارد
+
+`deploy/env/khabavar-identity.env.example` مقدار `https://id.khabavar.ir` داشت، ولی
+`deploy/nginx/khabavar.conf` چهار server block دارد و بلوکی برای `id.` نیست. issuer باید یکی از
+originهای موجود باشد؛ پنل جریان OIDC را روی origin خودش شروع می‌کند. مقدار به
+`https://admin.khabavar.ir` تغییر کرد و در ران‌بوک هم توضیح داده شد.
+
+### تصمیم ابر: ابر آروان (نه پارس‌پک)
+
+`docs/runbooks/ARVANCLOUD-PROVISIONING.md` اضافه شد: سایزینگ (2 vCPU/4GB/50GB + IPv4 =
+۲٬۴۲۲٬۸۰۰ تومان/ماه)، DNS چهار دامنه، Object Storage، Go-Live gate و هزینهٔ ماهانه. دلایل
+انتخاب: DNS+SSL+CDN+DDoS در همان پنل، S3 سازگار با PathStyle، DBaaS برای رشد بعدی،
+API/CLI/Terraform، و اینکه `Dockerfile` و DEP §۵ از قبل آروان را فرض کرده‌اند. پارس‌پک فقط در
+PaaS خودش (که با ADR-DEP-001 در تضاد است) و RAM گران‌تر (۳۶۰٬۰۰۰ در برابر ۱۹۶٬۲۰۰ تومان/GB).
+
+`deploy/scripts/provision-arvancloud.sh` هم اضافه شد: بسته‌ها، PostgreSQL 16 از pgdg، کاربران
+سیستمی، مسیرها، خاموش‌کردن ورود با رمز، ufw (22/80/443)، fail2ban، chrony/NTP،
+unattended-upgrades و ۲GB swap. هر دو اسکریپت `shellcheck -S warning` را پاس می‌کنند
+(`shellcheck_exit=0`).
+
+### آنچه هنوز باز است
+
+- **خرید سرور** — تا ابرک نباشد فاز ۶ بسته نمی‌شود؛ `provision-arvancloud.sh` هنوز روی سرور
+  واقعی اجرا نشده (فقط syntax + shellcheck).
+- آداپتر پرداخت و پیامک واقعی، `KH_PAYMENT_WEBHOOK_SECRET`، Object Storage، certbot چهار دامنه،
+  بکاپ و تمرین بازیابی.
+- بندهای ۶.۱ تا ۶.۹ بدون تغییر.
