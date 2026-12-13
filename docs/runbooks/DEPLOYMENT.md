@@ -1,147 +1,165 @@
-# Runbook: Deployment (R-18 §۳)
+# Runbook: Deployment (R-18 §۲–§۶)
 
-آخرین به‌روزرسانی: 2026-11-26
+آخرین به‌روزرسانی: ۲۰۲۶-۱۲-۱۳ — بازنویسی: این نسخه با `deploy/systemd/*.service` و
+`deploy/env/*.example` هم‌خوان است.
+
+> نسخهٔ قبلی این ران‌بوک یک کاربر `khabavar` و یک فایل `/etc/khabavar/env` می‌ساخت، در حالی که
+> سه unit مخزن `User=khabavar-api` / `User=khabavar-worker` و
+> `EnvironmentFile=/etc/khabavar/khabavar-<unit>.env` می‌خواهند. اجرای آن نسخه واحدها را
+> بالا نمی‌آورد. این نسخه همان مغایرت را رفع می‌کند.
 
 ## هدف
 
-این ران‌بوک فرآیند استقرار khabavar را روی سرور تولید توضیح می‌دهد — از build تا راه‌اندازی سه unit (identity / api / worker) و نهایی‌سازی nginx.
+استقرار KHABAVAR روی یک سرور Ubuntu: یک باینری، سه unit (identity / api / worker)،
+چهار اپ استاتیک پشت nginx، و PostgreSQL 16.
 
 ## پیش‌نیازها
 
-- سرور Ubuntu 22.04+ با دسترسی root/sudo
-- PostgreSQL 15+ نصب و در حال اجرا
-- nginx نصب شده
-- Go 1.22+ (یا بایناری از CI)
-- گواهی TLS (Let's Encrypt)
+- Ubuntu 22.04/24.04 با دسترسی root (ابرک ابر آروان — `docs/runbooks/ARVANCLOUD-PROVISIONING.md`)
+- پایهٔ سرور آماده: `deploy/scripts/provision-arvancloud.sh` (بسته‌ها، کاربران، مسیرها، PG16)
+- نقش‌های DB سیم‌کشی‌شده: `deploy/scripts/wire-db-roles.sh`
+- باینری ساخته‌شده برای linux/amd64 (از CI یا build محلی)
+- چهار دامنه با رکورد DNS آماده: `khabavar.ir`, `shop.`, `magazine.`, `admin.`
 
-## مراحل استقرار
-
-### ۱. Build باینری
+## ۱. دیتابیس و نقش‌ها
 
 ```bash
-# روی ماشین build (یا CI):
-cd /path/to/khabavar
-go build -o bin/khabavar ./cmd/khabavar
-# cross-compile برای لینوکس اگر روی macOS build می‌گیرید:
-# GOOS=linux GOARCH=amd64 go build -o bin/khabavar ./cmd/khabavar
+# روی سرور، از ریشهٔ مخزن:
+sudo KH_SUPER_DSN="postgres://postgres@/postgres?host=/var/run/postgresql" \
+     KH_BINARY=/opt/khabavar/bin/khabavar \
+     deploy/scripts/wire-db-roles.sh
 ```
 
-### ۲. انتقال به سرور
+خروجی مورد انتظار: `DB ROLES: wired and proven` با شش خط `PASS`. رمزها در
+`/etc/khabavar/db-credentials.env` (root:600) ساخته می‌شوند و **هرگز** در مخزن نمی‌روند.
+
+اگر migration قبلاً اعمال شده: `KH_SKIP_MIGRATE=1`.
+
+## ۲. باینری
 
 ```bash
-scp bin/khabavar deploy/ root@server:/tmp/khabavar-deploy/
-```
+# روی ماشین build یا CI:
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o bin/khabavar ./cmd/khabavar
 
-### ۳. نصب روی سرور
-
-```bash
+# انتقال و نصب:
+scp bin/khabavar root@server:/tmp/khabavar.new
 ssh root@server
-
-# کاربر و گروه
-useradd --system --no-create-home --shell /usr/sbin/nologin khabavar
-
-# مسیرها
-mkdir -p /opt/khabavar/bin /var/lib/khabavar/media /var/www/khabavar /var/backups/khabavar /etc/khabavar
-chown -R khabavar:khabavar /opt/khabavar /var/lib/khabavar /var/backups/khabavar
-
-# باینری
-cp /tmp/khabavar-deploy/khabavar /opt/khabavar/bin/
-chmod +x /opt/khabavar/bin/khabavar
-
-# systemd units
-cp /tmp/khabavar-deploy/systemd/*.service /etc/systemd/system/
-systemctl daemon-reload
-
-# env file (اسرار — هرگز در git)
-cat > /etc/khabavar/env <<EOF
-KH_TOKEN_SIGNING_KEY=<HMAC key برای OTP/OIDC>
-KH_OIDC_ISSUER=https://id.khabavar.ir
-KH_OTP_TTL_SECONDS=120
-KH_OTP_MAX_PER_HOUR=5
-KH_ACCESS_TOKEN_TTL=900
-KH_REFRESH_TOKEN_TTL=2592000
-KH_DB_MAX_OPEN_CONNS=25
-EOF
-chmod 600 /etc/khabavar/env
-chown khabavar:khabavar /etc/khabavar/env
+install -o root -g root -m 0755 /tmp/khabavar.new /opt/khabavar/bin/khabavar
+/opt/khabavar/bin/khabavar version || true
 ```
 
-### ۴. دیتابیس
+نسخهٔ قبلی را برای rollback نگه دار: `cp -p /opt/khabavar/bin/khabavar /opt/khabavar/bin/khabavar.prev`
+**قبل از** جای‌گزینی.
+
+## ۳. فایل‌های env (سه فایل، نه یکی)
 
 ```bash
-sudo -u postgres createuser khabavar
-sudo -u postgres createdb khabavar --owner=khabavar
-sudo -u postgres psql -c "ALTER USER khabavar PASSWORD '...';"
-
-# migrations (بالا به پایین)
-for f in migrations/0000*_*.up.sql; do
-  sudo -u khabavar psql -d khabavar -f "$f"
+cd /path/to/khabavar
+for u in api identity worker; do
+  install -o root -g root -m 0600 "deploy/env/khabavar-$u.env.example" "/etc/khabavar/khabavar-$u.env"
 done
-
-# seed (اختیاری، داده اولیه)
-sudo -u khabavar psql -d khabavar -f scripts/seed.sql
 ```
 
-### ۵. nginx + TLS
+سپس مقادیر واقعی را جای‌گزین کن:
+
+| متغیر | کجا | مقدار |
+|---|---|---|
+| `KH_DB_URL` | هر سه | `postgres://app_runtime:<رمز>@127.0.0.1:5432/khabavar?sslmode=disable` |
+| `KH_TOKEN_SIGNING_KEY` | api + identity | **یکسان** در هر دو (`openssl rand -hex 32`) |
+| `KH_OIDC_ISSUER` | identity | `https://admin.khabavar.ir` |
+| `KH_PAYMENT_WEBHOOK_SECRET` | api | کلید درگاه — خالی بماند، تأیید پرداخت بسته است |
+| `KH_STORAGE_ADAPTER` | api | `local` یا `s3` (آروان آبجکت استورج) |
+
+`KH_TOKEN_SIGNING_KEY` ناهم‌خوان یعنی هر توکن bearer رد می‌شود و همهٔ کلاینت‌ها بیرون می‌مانند.
+
+> `KH_OIDC_ISSUER` باید یکی از چهار origin موجود باشد. بلوک `id.khabavar.ir` در nginx وجود
+> ندارد؛ پنل جریان OIDC را روی origin خودش شروع می‌کند، پس issuer همان `admin.khabavar.ir` است.
+
+## ۴. فرانت‌اندها (release اتمی)
 
 ```bash
-cp /tmp/khabavar-deploy/nginx/khabavar.conf /etc/nginx/sites-available/
-ln -sf /etc/nginx/sites-available/khabavar.conf /etc/nginx/sites-enabled/
+cd web && npm ci && for app in main shop admin magazine; do npm run build --workspace "$app"; done
+
+# روی سرور، برای هر اپ:
+ts=$(date +%Y%m%d%H%M%S)
+install -d -o root -g root "/var/www/main/release-$ts"
+cp -r web/main/dist/. "/var/www/main/release-$ts/"
+ln -sfn "/var/www/main/release-$ts" /var/www/main/current   # تعویض اتمی
+# shop / admin / magazine به همین شکل
+```
+
+برگشت = بازنشاندن symlink قبلی؛ چند ثانیه، بدون downtime.
+
+## ۵. nginx و TLS
+
+```bash
+install -o root -g root -m 0644 deploy/nginx/khabavar.conf /etc/nginx/sites-available/khabavar.conf
+ln -sfn /etc/nginx/sites-available/khabavar.conf /etc/nginx/sites-enabled/khabavar.conf
+rm -f /etc/nginx/sites-enabled/default
 nginx -t && systemctl reload nginx
 
-# TLS (Let's Encrypt)
-certbot --nginx -d khabavar.ir -d shop.khabavar.ir -d magazine.khabavar.ir -d admin.khabavar.ir -d id.khabavar.ir
+certbot --nginx -d khabavar.ir -d shop.khabavar.ir -d magazine.khabavar.ir -d admin.khabavar.ir
 ```
 
-### ۶. شروع سرویس‌ها
+`deploy/nginx/khabavar.conf` چهار server block دارد و در هر چهار، `/api/v1/auth/` و `/oauth/`
+به unit identity و `/api/` به unit api می‌رود. rate limit روی auth/otp: ۱۰ درخواست در دقیقه
+به ازای هر IP (لایهٔ اول؛ سقف نرم‌افزاری ۵ در ساعت لایهٔ دوم است).
+
+## ۶. شروع واحدها
 
 ```bash
+install -o root -g root -m 0644 deploy/systemd/khabavar-*.service /etc/systemd/system/
+systemctl daemon-reload
 systemctl enable --now khabavar-identity khabavar-api khabavar-worker
-systemctl status khabavar-identity khabavar-api khabavar-worker
+systemctl status --no-pager khabavar-identity khabavar-api khabavar-worker
 ```
 
-### ۷. بررسی سلامت
+## ۷. بررسی سلامت
 
 ```bash
-curl -sf https://khabavar.ir/healthz | jq .
-curl -sf https://id.khabavar.ir/healthz | jq .
-curl -sf https://shop.khabavar.ir/api/v1/categories | jq '.data | length'
+curl -sf https://khabavar.ir/healthz   && echo ok
+curl -sf https://khabavar.ir/readyz    && echo ready      # شامل اتصال DB
+curl -sf https://admin.khabavar.ir/api/v1/categories | jq '.data | length'
+curl -s -o /dev/null -w '%{http_code}\n' https://admin.khabavar.ir/            # 200 (SPA)
+curl -s -o /dev/null -w '%{http_code}\n' https://admin.khabavar.ir/oauth/authorize   # 400، نه 404
 ```
 
-هر سه باید `200 OK` برگردانند. اگر نه، لاگ‌ها را بررسی کنید:
+`/oauth/authorize` بدون پارامتر باید **400** بدهد؛ 404 یعنی هندلر mount نشده.
+
+## ۸. گیت استقرار (اجباری قبل از اعلام ریلیز)
 
 ```bash
-journalctl -u khabavar-api -u khabavar-identity -u khabavar-worker --since "5 min ago"
+KH_BASE=https://admin.khabavar.ir \
+KH_SPA_BASE=https://admin.khabavar.ir \
+KH_DB_URL="postgres://khabavar_owner:<رمز>@127.0.0.1:5432/khabavar?sslmode=disable" \
+KH_BINARY=/opt/khabavar/bin/khabavar \
+scripts/pre-deploy-check.sh
 ```
 
-## استقرار به‌روزرسانی (Rolling)
+باید `PRE-DEPLOY: clean` بدهد. این سه چیزی را می‌سنجد که build/vet/tsc نمی‌بینند:
+پاسخ JSON از پشت proxy، idempotent بودن migration، و کد خطای اختصاصی در تکرار DELETE.
+
+## ۹. ریلیز بعدی و Rollback
 
 ```bash
-# ۱. build جدید را کپی کن
-scp bin/khabavar root@server:/opt/khabavar/bin/khabavar.new
-ssh root@server
-
-# ۲. unit‌ها را یکی‌یکی restart کن (api اول، بعد worker، بعد identity)
-mv /opt/khabavar/bin/khabavar.new /opt/khabavar/bin/khabavar
-chmod +x /opt/khabavar/bin/khabavar
+# ریلیز
+install -m 0755 /tmp/khabavar.new /opt/khabavar/bin/khabavar
 systemctl restart khabavar-api && sleep 2
 systemctl restart khabavar-worker && sleep 2
 systemctl restart khabavar-identity
-```
+curl -sf https://khabavar.ir/readyz && echo ready
 
-## Rollback
-
-اگر به‌روزرسانی مشکل ایجاد کرد:
-
-```bash
-# باینری قبلی را بازگردان (نگه‌داشته در /opt/khabavar/bin/khabavar.prev)
-mv /opt/khabavar/bin/khabavar /opt/khabavar/bin/khabavar.bad
-mv /opt/khabavar/bin/khabavar.prev /opt/khabavar/bin/khabavar
+# rollback
+install -m 0755 /opt/khabavar/bin/khabavar.prev /opt/khabavar/bin/khabavar
 systemctl restart khabavar-api khabavar-worker khabavar-identity
 ```
 
+قاعده‌ها: migration فقط forward؛ هر ریلیز یک علت تغییر؛ پنجرهٔ کم‌ترافیک ۲ تا ۵ بامداد؛
+بکاپ قبل از هر ریلیز (`deploy/scripts/backup.sh`).
+
 ## نکات
 
-- هرگز `KH_TOKEN_SIGNING_KEY` را در git commit نکنید — فقط در `/etc/khabavar/env`.
-- قبل از هر استقرار، backup بگیرید (`deploy/scripts/backup.sh`).
-- migrations فقط به جلو اعمال می‌شوند (never down در production مگر با تأیید مالک پروژه).
+- `KH_TOKEN_SIGNING_KEY` و رمزهای DB فقط در `/etc/khabavar/*` با دسترسی 600.
+- هیچ سرویسی با root اجرا نمی‌شود؛ سه unit با `NoNewPrivileges` و `ProtectSystem=strict`.
+- اولین حساب کارمند را out-of-band بساز: seed پایه عمداً هیچ `admin_users` نمی‌سازد
+  (شکل SQL در `scripts/dev/002_dev_admin.sql`، رمز هرگز از آن فایل).
