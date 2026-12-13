@@ -4867,3 +4867,19 @@ unattended-upgrades و ۲GB swap. هر دو اسکریپت `shellcheck -S warnin
 - آداپتر پرداخت و پیامک واقعی، `KH_PAYMENT_WEBHOOK_SECRET`، Object Storage، certbot چهار دامنه،
   بکاپ و تمرین بازیابی.
 - بندهای ۶.۱ تا ۶.۹ بدون تغییر.
+
+### شاهد تکمیلی — گیت استقرار با نقش حداقل‌دسترسی
+
+`scripts/pre-deploy-check.sh` روی همان دیتابیس و با APIای که با `app_runtime` وصل شده بود:
+
+```
+pre-deploy check against http://127.0.0.1:8099
+PASS  GET /api/v1/categories → 200 application/json
+SKIP  SPA history fallback (KH_SPA_BASE تنظیم نشده — این unit فایل استاتیک سرو نمی‌کند)
+PASS  migrate twice: second run applied nothing
+PASS  second detach keeps its own code (product_media_not_found)
+pass 3 · fail 0 · PRE-DEPLOY: clean
+```
+
+یعنی ورود ادمین (که بررسی سوم لازم دارد)، migration تکراری و کد ۴۰۴ اختصاصی، همه با نقش
+`app_runtime` کار می‌کنند — همان چیزی که تا امروز فقط با superuser آزموده شده بود.
