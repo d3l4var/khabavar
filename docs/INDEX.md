@@ -1,4 +1,4 @@
-# مسیر مطالعه اسناد (R-01 → R-19 + R-CI + R-INDEX)
+# مسیر مطالعه اسناد (R-01 → R-20 + R-CI + R-INDEX)
 
 این ایندکس اسناد پایه و خروجی‌های فاز پروژه خواب‌آور را به ترتیب منطقی مطالعه می‌چیند. اسناد
 مرجع کامل در مجموعهٔ اسناد پروژه (پوشهٔ `khabavar-drive-payloads/` یا Google Drive — پوشهٔ «اسناد
@@ -23,6 +23,7 @@
 | R-17 | Test Strategy | فاز | KH-TS-001 | v1.1 | مجموعهٔ اسناد |
 | R-18 | Deployment Spec | فاز | KH-DEP-001 | v1.1 | [`deploy/`](../deploy/) (systemd + nginx) |
 | R-19 | Implementation Roadmap | پایه | KH-MGMT-001 | v1.0 | مجموعهٔ اسناد |
+| R-20 | Keyavar Reference Integration Validation | فاز | KH-INT-020 | v1.0 | [`specs/R-20-keyavar-reference-integration-validation.md`](specs/R-20-keyavar-reference-integration-validation.md) |
 | R-CI | CI Pipeline & Quality Gates | فاز | KH-CI-001 | v1.1 | [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) |
 | R-INDEX | Reading Path & Content Review | فاز | KH-INDEX-001 | v1.1 | مجموعهٔ اسناد |
 
@@ -30,7 +31,8 @@
 
 ۱. **R-19** (نقشهٔ فازها) → ۲. **R-16** (معماری و مرز ماژول) → ۳. **R-07** (قرارداد API در مخزن) →
 ۴. **R-14** (مهاجرت و seed در مخزن) → ۵. **R-11** (نقش‌ها و مجوزها) → ۶. **R-CI** (دروازه‌های کیفیت) →
-۷. **IMPLEMENTATION_GUIDE.md** (گام‌به‌گام اجرایی) → ۸. **R-18** (استقرار) → ۹. **R-17** (آزمون).
+۷. **IMPLEMENTATION_GUIDE.md** (گام‌به‌گام اجرایی) → ۸. **R-18** (استقرار) → ۹. **R-17** (آزمون) →
+۱۰. **R-20** (اثبات اتصال مرجع؛ فقط پس از تکمیل پیش‌نیازهای هر فاز).
 
 ## سجل تصمیم‌های مالک ۲۰۲۶-۱۱-۲۵
 
