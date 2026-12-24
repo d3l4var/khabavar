@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -322,7 +323,7 @@ func TestPG_ImportQuarantineAndReplay(t *testing.T) {
 	valid, _, _ := validateItem(paidItem("p-ok"))
 	commit := PageCommit{
 		SourceInstanceID: testInstance, PageNo: 1, Items: []ValidItem{valid},
-		State: StateQuarantined, PagesCommitted: 1, ItemsImported: 1, ItemsQuarantined: 0,
+		State: StateQuarantined, ExpectedPages: 1, PagesCommitted: 1, ItemsImported: 1, ItemsQuarantined: 0,
 	}
 	if _, err := store.CommitPage(ctx, snapID, commit); err != nil {
 		t.Fatalf("replay CommitPage: %v", err)
@@ -987,5 +988,82 @@ func TestPG_OmittedItemIsNotATombstone(t *testing.T) {
 	drop = findItem("p-drop")
 	if drop.ItemState != ItemStateInactive || drop.DeactivatedAt == nil {
 		t.Fatalf("explicit tombstone must mark the item inactive with deactivated_at: %+v", drop)
+	}
+}
+
+// TestPG_ConcurrentContinueDoesNotInflate advances the same run from two goroutines
+// (double-click / retry race): exactly one continue may commit the page; the other
+// must fail with ErrRunConflict and leave no inflated counters or duplicate audit rows.
+func TestPG_ConcurrentContinueDoesNotInflate(t *testing.T) {
+	pool, store, svc := setupImport(t)
+	ctx := context.Background()
+	adminID := seedAdmin(t, pool)
+	audit := &recordingAudit{}
+	svc.SetAuditor(audit)
+
+	// page 1 commits one item and leaves the run open with a cursor
+	page1 := testPage("snap-race-00000000000000001", 10, []PartnerItem{paidItem("p-race-1")}, true, strPtr("cursor-race-2"))
+	page2 := testPage("snap-race-00000000000000001", 10, []PartnerItem{paidItem("p-race-2")}, false, nil)
+	gate := make(chan struct{})
+	partner := &scriptedPartner{
+		createPage: page1,
+		handlePage: func(string, string) (*PartnerPage, error) {
+			<-gate // hold both callers until they are both inside GetPage
+			return page2, nil
+		},
+	}
+	svc.source = partner
+	if _, err := svc.StartImport(ctx, adminID); err != nil {
+		t.Fatalf("StartImport: %v", err)
+	}
+
+	// pre-warm both goroutines at the gate, then release them together
+	type result struct {
+		run *Run
+		err error
+	}
+	ch := make(chan result, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			run, err := svc.ContinueImport(ctx, "snap-race-00000000000000001", adminID)
+			ch <- result{run, err}
+		}()
+	}
+	time.Sleep(150 * time.Millisecond) // let both reach GetPage
+	close(gate)
+	okCount, conflictCount := 0, 0
+	for i := 0; i < 2; i++ {
+		r := <-ch
+		if r.err == nil {
+			okCount++
+		} else if errors.Is(r.err, ErrRunConflict) {
+			conflictCount++
+		} else {
+			t.Fatalf("unexpected error from concurrent continue: %v", r.err)
+		}
+	}
+	if okCount != 1 || conflictCount != 1 {
+		t.Fatalf("expected exactly one success and one ErrRunConflict, got ok=%d conflict=%d", okCount, conflictCount)
+	}
+
+	final, err := store.GetRun(ctx, "snap-race-00000000000000001")
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	if final.State != StateCompleted || final.PagesCommitted != 2 || final.ItemsImported != 2 {
+		t.Fatalf("counters must not be inflated by the losing continue: %+v", final)
+	}
+	items, total, err := svc.ListSourceItems(ctx, 1, 20)
+	if err != nil || total != 2 || len(items) != 2 {
+		t.Fatalf("expected exactly 2 staged items, got total=%d err=%v", total, err)
+	}
+	pageAudits := 0
+	for _, e := range audit.events {
+		if strings.HasPrefix(e, actionPageCommitted+"|") {
+			pageAudits++
+		}
+	}
+	if pageAudits != 2 {
+		t.Fatalf("expected 2 page_committed audit rows (page 1 + page 2), got %d: %v", pageAudits, audit.events)
 	}
 }

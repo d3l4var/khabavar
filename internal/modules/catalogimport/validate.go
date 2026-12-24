@@ -21,6 +21,8 @@ var (
 	ErrRunCompleted      = errors.New("catalogimport: import run already completed")
 	ErrRunFailed         = errors.New("catalogimport: import run failed; start a new snapshot")
 	ErrRunNotContinuable = errors.New("catalogimport: import run has no cursor to continue")
+	// ErrRunConflict: another request advanced the run between read and commit (optimistic guard).
+	ErrRunConflict = errors.New("catalogimport: import run was advanced by another request")
 
 	ErrItemNotFound    = errors.New("catalogimport: source item not found")
 	ErrVariantNotFound = errors.New("catalogimport: mapped variant not found")

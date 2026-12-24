@@ -201,12 +201,18 @@ func (s *DBStore) CommitPage(ctx context.Context, snapshotID string, c PageCommi
 		        completed_at = $8,
 		        last_error_code = NULL,
 		        updated_at = now()
-		  WHERE snapshot_id = $1
+		  WHERE snapshot_id = $1 AND pages_committed = $9
 		 RETURNING `+runCols,
 		snapshotID, c.LastCursor, c.PagesCommitted, c.ItemsImported, c.ItemsQuarantined,
-		c.ItemsTombstoned, c.State, c.CompletedAt))
+		c.ItemsTombstoned, c.State, c.CompletedAt, c.ExpectedPages))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
+			// Either the run is missing or another request advanced it since the read.
+			var exists bool
+			if qerr := s.pool.QueryRow(ctx,
+				`SELECT EXISTS (SELECT 1 FROM catalog_import_runs WHERE snapshot_id = $1)`, snapshotID).Scan(&exists); qerr == nil && exists {
+				return nil, ErrRunConflict
+			}
 			return nil, ErrRunNotFound
 		}
 		return nil, fmt.Errorf("update import run: %w", err)
