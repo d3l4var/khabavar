@@ -1219,3 +1219,79 @@ func TestPG_AuditRowsCarryTraceID(t *testing.T) {
 		t.Fatalf("all 3 run audit rows must carry trace_id, got %d/%d", withTrace, total)
 	}
 }
+
+// TestPG_UnpricedOrTombstoneDropsPendingProposal covers FR-A-06 across snapshots: an
+// item that stops being priced (becomes unpriced or a tombstone) must not leave a
+// PENDING price proposal behind that an operator could still approve against stale
+// data; when the item is priced again a fresh proposal is created.
+func TestPG_UnpricedOrTombstoneDropsPendingProposal(t *testing.T) {
+	pool, _, svc := setupImport(t)
+	ctx := context.Background()
+	adminID := seedAdmin(t, pool)
+	svc.SetAuditor(&recordingAudit{})
+
+	runWith := func(snapID string, item PartnerItem) *Run {
+		t.Helper()
+		svc.source = &scriptedPartner{createPage: testPage(snapID, 10, []PartnerItem{item}, false, nil)}
+		run, err := svc.StartImport(ctx, adminID)
+		if err != nil {
+			t.Fatalf("StartImport %s: %v", snapID, err)
+		}
+		if run.State != StateCompleted {
+			t.Fatalf("run %s not completed: %+v", snapID, run)
+		}
+		return run
+	}
+	proposals := func() []Proposal {
+		t.Helper()
+		rows, _, err := svc.ListProposals(ctx, "", 1, 20)
+		if err != nil {
+			t.Fatalf("ListProposals: %v", err)
+		}
+		return rows
+	}
+	pendingCount := func(rows []Proposal) int {
+		n := 0
+		for _, p := range rows {
+			if p.Status == ProposalPending {
+				n++
+			}
+		}
+		return n
+	}
+
+	// s1: priced → one pending proposal
+	runWith("snap-stale-0000000000000001", paidItem("p-stale"))
+	if rows := proposals(); len(rows) != 1 || pendingCount(rows) != 1 {
+		t.Fatalf("s1: expected one pending proposal, got %+v", rows)
+	}
+
+	// s2: becomes unpriced (active) → the stale pending proposal must be gone
+	unpriced := paidItem("p-stale")
+	unpriced.Price = &PartnerPrice{Status: PriceStatusUnpriced, Currency: "IRR"}
+	runWith("snap-stale-0000000000000002", unpriced)
+	rows := proposals()
+	if pendingCount(rows) != 0 {
+		t.Fatalf("s2: unpriced item must not keep a pending proposal, got %+v", rows)
+	}
+
+	// s3: priced again with the same price → a fresh pending proposal opens
+	runWith("snap-stale-0000000000000003", paidItem("p-stale"))
+	rows = proposals()
+	if pendingCount(rows) != 1 {
+		t.Fatalf("s3: repriced item must get a fresh pending proposal, got %+v", rows)
+	}
+
+	// s4: explicit tombstone → pending proposal dropped again
+	tomb := paidItem("p-stale")
+	tomb.ItemState = ItemStateInactive
+	tomb.Price = nil
+	tomb.DeactivatedAt = strPtr("2026-12-23T10:00:00Z")
+	run := runWith("snap-stale-0000000000000004", tomb)
+	if run.ItemsTombstoned != 1 {
+		t.Fatalf("s4: expected one tombstone, got %+v", run)
+	}
+	if rows := proposals(); pendingCount(rows) != 0 {
+		t.Fatalf("s4: tombstone must not keep a pending proposal, got %+v", rows)
+	}
+}
