@@ -27,6 +27,7 @@ SEAMS = [
     ("sms",       "internal/modules/identity",    "SMSProvider",    "MockSMS",       "KH_SMS_ADAPTER"),
     ("storage",   "internal/modules/media",       "StorageAdapter", "LocalStorage",  "KH_STORAGE_ADAPTER"),
     ("carrier",   "internal/modules/fulfillment", "CarrierAdapter", "MockCarrier",   "KH_CARRIER_ADAPTER"),
+    ("partner_catalog", "internal/modules/catalogimport", "PartnerSource", "MockPartner", "KH_PARTNER_ADAPTER"),
 ]
 
 

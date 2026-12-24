@@ -51,6 +51,11 @@ type Config struct {
 	S3SecretKey          string
 	S3PathStyle          bool
 	Cache                string
+	// PartnerCatalogAdapter selects the Baaravar catalog/price snapshot adapter
+	// (ADR-ARCH-011 mock-first seam): mock | baaravar.
+	PartnerCatalogAdapter string
+	BaaravarBaseURL       string
+	BaaravarPartnerToken  string
 }
 
 // validate refuses to start on a configuration that cannot work. Every one of these used to be
@@ -73,6 +78,9 @@ func (c Config) validate() error {
 	}
 	if c.AccessTokenTTL <= 0 {
 		return fmt.Errorf("KH_ACCESS_TOKEN_TTL_SECONDS must be positive")
+	}
+	if c.PartnerCatalogAdapter == "baaravar" && (c.BaaravarBaseURL == "" || c.BaaravarPartnerToken == "") {
+		return fmt.Errorf("KH_BAARAVAR_BASE_URL and KH_BAARAVAR_PARTNER_TOKEN are required when KH_PARTNER_ADAPTER=baaravar")
 	}
 	return nil
 }
@@ -120,6 +128,10 @@ func Load() (Config, error) {
 		S3PathStyle:          getenv("KH_S3_PATH_STYLE", "true") == "true",
 		StorageLocalRoot:     getenv("KH_STORAGE_LOCAL_ROOT", "/var/lib/khabavar/media"),
 		Cache:                getenv("KH_CACHE", "none"),
+
+		PartnerCatalogAdapter: getenv("KH_PARTNER_ADAPTER", "mock"),
+		BaaravarBaseURL:       getenv("KH_BAARAVAR_BASE_URL", ""),
+		BaaravarPartnerToken:  getenv("KH_BAARAVAR_PARTNER_TOKEN", ""),
 	}
 	if c.DBURL == "" {
 		return c, fmt.Errorf("KH_DB_URL is required")

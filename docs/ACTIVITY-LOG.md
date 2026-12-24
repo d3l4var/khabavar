@@ -4985,3 +4985,15 @@ restore.sh (drill → khabavar_drill)          pg_restore ok · migrate ok · gr
 - خرید ابرک. تمرین روی کانتینر بود، نه روی ابر آروان؛ تفاوت‌های واقعی باقی‌مانده: certbot واقعی
   (DNS باید اول باشد)، فایروال شبکهٔ آروان، و Object Storage.
 - `provision-arvancloud.sh` روی تصویر ابرک آروان (که openssh-server دارد) هنوز اجرا نشده.
+
+
+## 2026-12-24 — بستهٔ WA-03: مصرف‌کنندهٔ snapshot کاتالوگ/قیمت بارآور (مسیر A)
+
+- **مرجع**: Keyavar KEY-INT-I1 (قرارداد v0.2) / KEY-EXEC-001 WA-03 / ADR-ARCH-013.
+- **Migration `000017_partner_catalog_import`**: `catalog_source_items` (انتساب با tuple کامل + نگاشت اختیاری به variant)، `catalog_import_runs` (cursor پایدار/شمارنده/وضعیت)، `catalog_import_quarantine` (یکتا به‌ازای صفحه/دلیل/قلم)، `catalog_price_proposals` (PENDING یکتا برای هر قلم).
+- **ماژول `internal/modules/catalogimport`**: اعتبارسنجی صفحه/قلم (enum، ضریب و مبلغ دهدهی متعارف، int64، زمان RFC3339 Z، valid_until ≥ valid_from، tombstone با deactivated_at)، ثبت اتمیک صفحه (upsert اقلام + پیشنهاد فقط برای active+priced + قرنطینه + پیشرفت cursor)، صفحهٔ نامعتبر بدون جلو بردن cursor، 410 شریک → اجرا FAILED با `snapshot_expired`، `QUARANTINED` در هر قرنطینه (هرگز COMPLETED)، عدم نگاشت خودکار.
+- **مرز pricing**: تأیید پیشنهاد، price record در وضعیت **PENDING** می‌سازد (بدون پیش‌تأیید؛ دروازهٔ `price-records/{id}/approve` دست‌نخورده)؛ نبود cost معتبر → `409 no_valid_cost` و پیشنهاد PENDING می‌ماند.
+- **آداپتور mock-first**: `PartnerSource` + `HTTPPartner` + `MockPartner`، انتخاب با `KH_PARTNER_ADAPTER=mock|baaravar`، کلیدهای `KH_BAARAVAR_BASE_URL`/`KH_BAARAVAR_PARTNER_TOKEN`؛ در `audit-adapters.py` به‌عنوان سیم پنجم ثبت شد.
+- **سطح ادمین (۸ مسیر، مستند در `api/openapi.yaml`)**: شروع/ادامه/وضعیت/قرنطینه/فهرست source-items/نگاشت/فهرست پیشنهادها/تصمیم؛ مجوزها `catalog.product.edit|view` و `pricing.price.approve`؛ هر نوشتن ممیزی می‌شود.
+- **Runbook**: `docs/runbooks/PARTNER_CATALOG_IMPORT.md`.
+- **شاهد**: `go vet ./...` پاک، `gofmt -l .` خالی، `go test ./...` با PG واقعی سبز (شامل ۶ تست PG جدید catalogimport)، گیت‌ها: routes/conformance/pathparams/admin-audit/adr/adapters/env سبز، pg-coverage 99.1%، `audit-roles.py` هر سه نقش ok، Spectral پاک.

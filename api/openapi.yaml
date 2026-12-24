@@ -3766,3 +3766,155 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+  # ───────────────────────── admin — واردات شریک کاتالوگ (WA-03) ─────────────────────────
+  /admin/partner-catalog/imports:
+    post:
+      operationId: postAdminPartnerCatalogImports
+      tags: [admin-catalog]
+      summary: آغاز واردات snapshot از شریک بارآور
+      description: >-
+        مجوز catalog.product.edit. یک snapshot تازه در بارآور می‌سازد و صفحهٔ اول را
+        به‌صورت اتمیک در staging ثبت می‌کند (KEY-INT-I1 / ADR-ARCH-013). هیچ چیزی
+        منتشر نمی‌کند؛ پیشنهاد قیمت‌ها در صف تصمیم اپراتور می‌مانند.
+      security:
+        - oauth2: [staff]
+      responses:
+        "201": { description: اجرای واردات ساخته شد و صفحهٔ اول ثبت شد }
+        "422": { description: صفحهٔ نامعتبر قرنطینه شد }
+        "502": { description: خطای شریک (اعتبارنامه/دسترس‌پذیری) }
+
+  /admin/partner-catalog/imports/{snapshotId}/continue:
+    post:
+      operationId: postAdminPartnerCatalogImportsSnapshotIdContinue
+      tags: [admin-catalog]
+      summary: ادامهٔ واردات از cursor تثبیت‌شدهٔ آخر
+      description: >-
+        مجوز catalog.product.edit. صفحهٔ بعدی را با همان cursor دریافت و اتمیک ثبت
+        می‌کند. صفحهٔ نامعتبر قرنطینه می‌شود بدون جلو بردن cursor؛ انقضای snapshot
+        اجرا را FAILED می‌کند.
+      security:
+        - oauth2: [staff]
+      parameters:
+        - { name: snapshotId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: صفحهٔ بعدی ثبت شد یا اجرا ترمینال شد }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: اجرا ترمینال/ناتمام یا snapshot منقضی شده است }
+        "422": { description: صفحهٔ نامعتبر قرنطینه شد }
+
+  /admin/partner-catalog/imports/{snapshotId}:
+    get:
+      operationId: getAdminPartnerCatalogImportsSnapshotId
+      tags: [admin-catalog]
+      summary: وضعیت یک اجرای واردات
+      description: مجوز catalog.product.view.
+      security:
+        - oauth2: [staff]
+      parameters:
+        - { name: snapshotId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: وضعیت اجرا }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /admin/partner-catalog/imports/{snapshotId}/quarantine:
+    get:
+      operationId: getAdminPartnerCatalogImportsSnapshotIdQuarantine
+      tags: [admin-catalog]
+      summary: فهرست قرنطینهٔ یک اجرای واردات
+      description: مجوز catalog.product.view. صفحات/اقلام نامعتبر با دلیل پایدار.
+      security:
+        - oauth2: [staff]
+      parameters:
+        - { name: snapshotId, in: path, required: true, schema: { type: string } }
+      responses:
+        "200": { description: ردیف‌های قرنطینه }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /admin/partner-catalog/source-items:
+    get:
+      operationId: getAdminPartnerCatalogSourceItems
+      tags: [admin-catalog]
+      summary: فهرست انتساب‌های منبع (provenance)
+      description: >-
+        مجوز catalog.product.view. اقلام staging به ترتیب tuple قرارداد؛ هر ردیف
+        می‌تواند به یک variant نگاشت شده باشد یا بی‌نگاشت بماند.
+      security:
+        - oauth2: [staff]
+      parameters:
+        - { name: page, in: query, required: false, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: page_size, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200": { description: فهرست انتساب‌ها }
+
+  /admin/partner-catalog/source-items/{id}/mapping:
+    patch:
+      operationId: patchAdminPartnerCatalogSourceItemsIdMapping
+      tags: [admin-catalog]
+      summary: نگاشت قلم منبع به variant خواب‌آور
+      description: >-
+        مجوز catalog.product.edit. نگاشت صریح و ممیزی‌شده توسط اپراتور؛ واردات هرگز
+        خودکار نگاشت نمی‌کند.
+      security:
+        - oauth2: [staff]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [variant_id]
+              properties:
+                variant_id: { type: string, format: uuid }
+      responses:
+        "200": { description: نگاشت ثبت شد }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /admin/partner-catalog/proposals:
+    get:
+      operationId: getAdminPartnerCatalogProposals
+      tags: [admin-catalog]
+      summary: فهرست پیشنهادهای قیمت واردات
+      description: >-
+        مجوز catalog.product.view. فقط اقلام active با قیمت priced پیشنهاد می‌سازند؛
+        فیلتر اختیاری وضعیت PENDING|APPROVED|REJECTED.
+      security:
+        - oauth2: [staff]
+      parameters:
+        - { name: status, in: query, required: false, schema: { type: string, enum: [PENDING, APPROVED, REJECTED] } }
+        - { name: page, in: query, required: false, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: page_size, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        "200": { description: فهرست پیشنهادها }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /admin/partner-catalog/proposals/{id}/decision:
+    post:
+      operationId: postAdminPartnerCatalogProposalsIdDecision
+      tags: [admin-pricing]
+      summary: تصمیم اپراتور روی پیشنهاد قیمت واردات
+      description: >-
+        مجوز pricing.price.approve. تأیید، یک price record در وضعیت PENDING از مسیر
+        pricing می‌سازد و دروازهٔ تأیید قیمت را دور نمی‌زند؛ رد فقط پیشنهاد را می‌بندد.
+      security:
+        - oauth2: [staff]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [approve, reject] }
+                note: { type: string }
+      responses:
+        "200": { description: تصمیم ثبت شد }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { description: پیشنهاد قبلاً تصمیم گرفته شده یا variant هزینهٔ معتبر ندارد }
+

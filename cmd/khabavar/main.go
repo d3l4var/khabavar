@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"github.com/khabavar/khabavar/internal/modules/audit"
 	"github.com/khabavar/khabavar/internal/modules/authorization"
 	"github.com/khabavar/khabavar/internal/modules/catalog"
+	"github.com/khabavar/khabavar/internal/modules/catalogimport"
 	"github.com/khabavar/khabavar/internal/modules/commerce"
 	"github.com/khabavar/khabavar/internal/modules/content"
 	"github.com/khabavar/khabavar/internal/modules/ecosystem"
@@ -190,6 +192,13 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger, pool *d
 	pricingSvc := pricing.NewService(pricing.NewDBStore(pool.Pool))
 	pricingSvc.SetAuditor(auditor)
 
+	// WA-03: catalog import consumer (Keyavar KEY-INT-I1 / ADR-ARCH-013). Page commits go
+	// through catalogimport.DBStore; proposal approval creates a PENDING price record via
+	// the pricing boundary, so the pricing approval/publication gate stays authoritative.
+	impSvc := catalogimport.NewService(catalogimport.NewDBStore(pool.Pool), partnerCatalogSource(cfg))
+	impSvc.SetPriceRecorder(priceRecorderAdapter{svc: pricingSvc})
+	impSvc.SetAuditor(auditor)
+
 	invSvc := inventory.NewService(inventory.NewDBStore(pool.Pool))
 	invSvc.SetAuditor(auditor)
 
@@ -209,6 +218,7 @@ func runAPI(ctx context.Context, cfg config.Config, logger *slog.Logger, pool *d
 	svcs := services{
 		catalog:         catSvc,
 		pricing:         pricingSvc,
+		catalogImport:   impSvc,
 		commerce:        comSvc,
 		suppliers:       supSvc,
 		inventory:       invSvc,
@@ -333,6 +343,39 @@ func serve(ctx context.Context, addr string, mux *http.ServeMux, logger *slog.Lo
 
 // paymentGateway selects the payment adapter. Only the mock exists today; a real provider is a
 // new implementation of commerce.PaymentGateway plus a case here.
+// priceRecorderAdapter adapts *pricing.Service to the catalogimport PriceRecorder
+// boundary (no module imports another module's concrete service directly).
+type priceRecorderAdapter struct{ svc *pricing.Service }
+
+func (a priceRecorderAdapter) CreatePendingPrice(ctx context.Context, p catalogimport.PendingPrice) (catalogimport.PriceResult, error) {
+	res, err := a.svc.CreatePriceRecordWithWarning(ctx, pricing.PriceRecord{
+		VariantID:    p.VariantID,
+		SellingPrice: p.SellingPrice,
+		Currency:     p.Currency,
+		ValidFrom:    p.ValidFrom,
+		ValidUntil:   p.ValidUntil,
+	})
+	if err != nil {
+		if errors.Is(err, pricing.ErrNoValidCost) {
+			return catalogimport.PriceResult{}, catalogimport.ErrNoValidCost
+		}
+		return catalogimport.PriceResult{}, err
+	}
+	return catalogimport.PriceResult{PriceRecordID: res.ID, Warnings: res.Warnings}, nil
+}
+
+// partnerCatalogSource selects the Baaravar partner catalog adapter (ADR-ARCH-011).
+func partnerCatalogSource(cfg config.Config) catalogimport.PartnerSource {
+	switch cfg.PartnerCatalogAdapter {
+	case "", "mock":
+		return catalogimport.NewMockPartner()
+	case "baaravar":
+		return catalogimport.NewHTTPPartner(cfg.BaaravarBaseURL, cfg.BaaravarPartnerToken, nil)
+	default:
+		panic("unknown KH_PARTNER_ADAPTER: " + cfg.PartnerCatalogAdapter)
+	}
+}
+
 func paymentGateway(cfg config.Config) commerce.PaymentGateway {
 	switch cfg.PaymentAdapter {
 	case "", "mock":
