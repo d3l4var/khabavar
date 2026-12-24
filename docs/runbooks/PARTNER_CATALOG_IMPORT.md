@@ -104,8 +104,13 @@
 
 رویدادهای ممیزی (Audit Log): `partner.import.started`،
 `partner.import.page_committed`، `partner.import.failed`،
-`partner.import.item_mapped`، `partner.import.proposal_decided` — با actor ادمین و
-شناسهٔ موجودیت؛ مقدار cursor هرگز لاگ نمی‌شود.
+`partner.import.item_mapped`، `partner.import.proposal_decided` — با actor ادمین،
+شناسهٔ موجودیت و `trace_id` درخواست؛ مقدار cursor هرگز لاگ نمی‌شود.
+
+**همبستگی (NFR-14):** هر پاسخ API سربرگ `X-Trace-Id` دارد؛ اگر کلاینت مقدار معتبر
+(۸ تا ۶۴ کاراکتر چاپ‌شدنی) بفرستد همان حفظ می‌شود وگرنه UUID تولید می‌شود. پاسخ‌های
+خطا (`{error, code, trace_id}`) و ردیف‌های ممیزی همین `trace_id` را حمل می‌کنند تا
+خطای اپراتور با رویداد ممیزی و لاگ سرور هم‌بند شود.
 
 ## ۶. غیرفعال‌سازی/بازگشت
 

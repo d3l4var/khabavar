@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	khlog "github.com/khabavar/khabavar/internal/platform/log"
 )
 
 // Audit action names (IAM §7 sensitive categories: price changes are audited).
@@ -75,6 +77,17 @@ func (s *Service) SetNow(f func() time.Time) {
 func (s *Service) audit(ctx context.Context, actorID, action, entityType, entityID string, oldV, newV any) error {
 	if s.auditor == nil {
 		return nil
+	}
+	// NFR-14: carry the request correlation id into the audit payload (copy-on-write).
+	if tid := khlog.TraceFrom(ctx); tid != "" {
+		if m, ok := newV.(map[string]any); ok {
+			merged := make(map[string]any, len(m)+1)
+			for k, v := range m {
+				merged[k] = v
+			}
+			merged["trace_id"] = tid
+			newV = merged
+		}
 	}
 	return s.auditor.Record(ctx, "ADMIN", actorID, action, entityType, entityID, oldV, newV, "")
 }

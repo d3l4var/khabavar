@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	khlog "github.com/khabavar/khabavar/internal/platform/log"
 )
 
 func validPricedItem() PartnerItem {
@@ -429,17 +431,25 @@ func TestHTTPPartnerRetryable500Recovers(t *testing.T) {
 // TestWriteImportErrRateLimited: exhausted partner rate limiting surfaces as 429
 // partner_rate_limited (retryable) instead of a generic 502.
 func TestWriteImportErrRateLimited(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/x", nil)
 	rec := httptest.NewRecorder()
-	writeImportErr(rec, fmt.Errorf("%w: after 4 retries", ErrPartnerRateLimited))
+	writeImportErr(rec, req, fmt.Errorf("%w: after 4 retries", ErrPartnerRateLimited))
 	if rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("expected 429, got %d", rec.Code)
 	}
 	if !strings.Contains(rec.Body.String(), `"code":"partner_rate_limited"`) {
 		t.Fatalf("expected partner_rate_limited code, got %s", rec.Body.String())
 	}
+	if strings.Contains(rec.Body.String(), "trace_id") {
+		t.Fatalf("no trace_id must be emitted when the request has no trace context: %s", rec.Body.String())
+	}
+	reqTrace := httptest.NewRequest(http.MethodPost, "/x", nil).WithContext(khlog.WithTrace(context.Background(), "trace-err-12345678"))
 	rec = httptest.NewRecorder()
-	writeImportErr(rec, ErrPartnerUnavailable)
+	writeImportErr(rec, reqTrace, ErrPartnerUnavailable)
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("unavailable must stay 502, got %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), `"trace_id":"trace-err-12345678"`) {
+		t.Fatalf("error body must carry the request trace id, got %s", rec.Body.String())
 	}
 }
