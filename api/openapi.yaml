@@ -3781,6 +3781,7 @@ paths:
       responses:
         "201": { description: اجرای واردات ساخته شد و صفحهٔ اول ثبت شد }
         "422": { description: صفحهٔ نامعتبر قرنطینه شد }
+        "429": { description: سقف نرخ شریک پس از retryهای محدود (Retry-After) }
         "502": { description: خطای شریک (اعتبارنامه/دسترس‌پذیری) }
 
   /admin/partner-catalog/imports/{snapshotId}/continue:
@@ -3800,8 +3801,9 @@ paths:
       responses:
         "200": { description: صفحهٔ بعدی ثبت شد یا اجرا ترمینال شد }
         "404": { $ref: "#/components/responses/NotFound" }
-        "409": { description: اجرا ترمینال/ناتمام یا snapshot منقضی شده است }
+        "409": { description: اجرا ترمینال/ناتمام، snapshot منقضی یا درخواست هم‌زمان (run_conflict) }
         "422": { description: صفحهٔ نامعتبر قرنطینه شد }
+        "429": { description: سقف نرخ شریک پس از retryهای محدود (Retry-After)؛ اجرا IN_PROGRESS می‌ماند }
 
   /admin/partner-catalog/imports/{snapshotId}:
     get:

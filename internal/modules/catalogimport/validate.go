@@ -11,9 +11,12 @@ import (
 // Sentinel errors (mapped to HTTP status by the handlers).
 var (
 	ErrPartnerUnauthorized = errors.New("catalogimport: partner credential rejected")
-	ErrPartnerUnavailable  = errors.New("catalogimport: partner unavailable")
-	ErrSnapshotExpired     = errors.New("catalogimport: snapshot expired")
-	ErrPartnerNotFound     = errors.New("catalogimport: partner resource not found")
+	// ErrPartnerRateLimited: the producer answered 429 rate_limited; the client retries
+	// after Retry-After with jitter (contract §8) and surfaces this only when exhausted.
+	ErrPartnerRateLimited = errors.New("catalogimport: partner rate limit exceeded; retry after Retry-After with jitter")
+	ErrPartnerUnavailable = errors.New("catalogimport: partner unavailable")
+	ErrSnapshotExpired    = errors.New("catalogimport: snapshot expired")
+	ErrPartnerNotFound    = errors.New("catalogimport: partner resource not found")
 
 	ErrInvalidPage       = errors.New("catalogimport: invalid snapshot page")
 	ErrRunNotFound       = errors.New("catalogimport: import run not found")

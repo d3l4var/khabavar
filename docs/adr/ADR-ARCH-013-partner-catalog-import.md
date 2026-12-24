@@ -47,6 +47,10 @@
   یا تغییر snapshot هیچ رکورد تحریریه/محصولی را پاک نمی‌کند.
 - replay همان snapshot/صفحه همگرا است (upsert روی tuple؛ unique روی پیشنهاد PENDING
   و قرنطینه).
+- خطاهای قابل‌تکرار شریک طبق قرارداد §۸ مدیریت می‌شوند: `429` پس از `Retry-After`
+  با jitter، `503` با backoff نمایی محدود، و `500` فقط با `retryable=true`؛ همه
+  محدود به ۴ تلاش‌اند و پس از اتمام، `429 partner_rate_limited` یا
+  `502 partner_unavailable` برمی‌گردد و اجرا با cursor سالم `IN_PROGRESS` می‌ماند.
 - commit هر صفحه با گارد خوش‌بینانه روی `pages_committed` انجام می‌شود: از دو
   `continue` هم‌زمان فقط یکی commit می‌کند و دیگری `409 run_conflict` می‌گیرد؛ نه
   صفحه‌ای جا می‌افتد، نه شمارنده‌ای دوبار افزایش می‌یابد.
