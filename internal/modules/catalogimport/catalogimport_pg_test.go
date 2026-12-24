@@ -1067,3 +1067,128 @@ func TestPG_ConcurrentContinueDoesNotInflate(t *testing.T) {
 		t.Fatalf("expected 2 page_committed audit rows (page 1 + page 2), got %d: %v", pageAudits, audit.events)
 	}
 }
+
+// TestPG_AuditGraphWithRealRecorder walks the whole operator path with the real
+// audit.Recorder and asserts: mapping survives a later snapshot, every audit row is
+// persisted with the admin actor and correct entity ids (run-level rows use NULL
+// entity_id + snapshot_id in new_values), the proposal_decided row carries the price
+// record id, and the 410 failure path leaves a partner.import.failed row.
+func TestPG_AuditGraphWithRealRecorder(t *testing.T) {
+	pool, _, svc := setupImport(t)
+	ctx := context.Background()
+	adminID := seedAdmin(t, pool)
+	variantID := seedVariant(t, pool, "SKU-AUDIT-1")
+	svc.SetAuditor(audit.NewRecorder(pool))
+	svc.SetPriceRecorder(&fakePriceRecorder{pool: pool, hasCost: true})
+
+	importSingle := func(snapID string, amount int64) {
+		t.Helper()
+		it := paidItem("p-audit")
+		it.Price.AmountRial = strPtr(fmt.Sprintf("%d", amount))
+		svc.source = &scriptedPartner{createPage: testPage(snapID, 10, []PartnerItem{it}, false, nil)}
+		run, err := svc.StartImport(ctx, adminID)
+		if err != nil {
+			t.Fatalf("StartImport %s: %v", snapID, err)
+		}
+		if run.State != StateCompleted {
+			t.Fatalf("run %s not completed: %+v", snapID, run)
+		}
+	}
+
+	importSingle("snap-audit-0000000000000001", 100000)
+	items, itemTotal, err := svc.ListSourceItems(ctx, 1, 10)
+	if err != nil || itemTotal != 1 || len(items) != 1 {
+		t.Fatalf("ListSourceItems: %v (%d/%d)", err, itemTotal, len(items))
+	}
+	itemID := items[0].ID
+	mapped, err := svc.SetMapping(ctx, itemID, variantID, adminID)
+	if err != nil {
+		t.Fatalf("SetMapping: %v", err)
+	}
+	mappedAt := *mapped.MappedAt
+
+	// a later snapshot with the same price must keep the operator mapping intact
+	importSingle("snap-audit-0000000000000002", 100000)
+	after, afterTotal, err := svc.ListSourceItems(ctx, 1, 10)
+	if err != nil || afterTotal != 1 || len(after) != 1 {
+		t.Fatalf("ListSourceItems after reimport: %v (%d/%d)", err, afterTotal, len(after))
+	}
+	if after[0].MappedVariantID == nil || *after[0].MappedVariantID != variantID ||
+		after[0].MappedBy == nil || *after[0].MappedBy != adminID || !after[0].MappedAt.Equal(mappedAt) {
+		t.Fatalf("re-import must preserve the operator mapping: %+v", after[0])
+	}
+
+	props, _, err := svc.ListProposals(ctx, ProposalPending, 1, 10)
+	if err != nil || len(props) != 1 {
+		t.Fatalf("expected one pending proposal, got %d (%v)", len(props), err)
+	}
+	propID := props[0].ID
+	approved, err := svc.DecideProposal(ctx, propID, DecisionApprove, "تأیید", adminID)
+	if err != nil || approved.PriceRecordID == nil {
+		t.Fatalf("DecideProposal: %v %+v", err, approved)
+	}
+
+	// failure audit path: snapshot expired mid-run
+	snap3 := "snap-audit-0000000000000003"
+	svc.source = &scriptedPartner{
+		createPage: testPage(snap3, 10, []PartnerItem{paidItem("p-audit")}, true, strPtr("cursor-audit-2")),
+		handlePage: func(string, string) (*PartnerPage, error) { return nil, ErrSnapshotExpired },
+	}
+	if _, err := svc.StartImport(ctx, adminID); err != nil {
+		t.Fatalf("StartImport snap3: %v", err)
+	}
+	if _, err := svc.ContinueImport(ctx, snap3, adminID); !errors.Is(err, ErrSnapshotExpired) {
+		t.Fatalf("expected ErrSnapshotExpired, got %v", err)
+	}
+
+	rows, err := pool.Query(ctx,
+		`SELECT action, coalesce(entity_type,''), coalesce(entity_id::text,''), coalesce(actor_id::text,''), coalesce(new_values::text,'')
+		   FROM audit_logs WHERE action LIKE 'partner.import.%' ORDER BY created_at, id`)
+	if err != nil {
+		t.Fatalf("query audit_logs: %v", err)
+	}
+	defer rows.Close()
+	counts := map[string]int{}
+	for rows.Next() {
+		var action, entityType, entityID, actor, payload string
+		if err := rows.Scan(&action, &entityType, &entityID, &actor, &payload); err != nil {
+			t.Fatalf("scan audit row: %v", err)
+		}
+		counts[action]++
+		if actor != adminID {
+			t.Errorf("%s audit row must carry the admin actor, got %q", action, actor)
+		}
+		if strings.Contains(strings.ToLower(payload), "cursor") || strings.Contains(payload, "pcred_") {
+			t.Errorf("%s audit payload must not contain cursor/credential: %s", action, payload)
+		}
+		switch action {
+		case actionImportStarted, actionPageCommitted, actionImportFailed:
+			if entityID != "" {
+				t.Errorf("%s must have NULL entity_id, got %s", action, entityID)
+			}
+			if entityType != "catalog_import_run" || !strings.Contains(payload, `"snapshot_id"`) {
+				t.Errorf("%s must carry snapshot_id in new_values: %s", action, payload)
+			}
+		case actionItemMapped:
+			if entityID != itemID || !strings.Contains(payload, variantID) {
+				t.Errorf("item_mapped row wrong: entity=%s payload=%s", entityID, payload)
+			}
+		case actionProposalDecided:
+			if entityID != propID || !strings.Contains(payload, *approved.PriceRecordID) || !strings.Contains(payload, `"APPROVED"`) {
+				t.Errorf("proposal_decided row wrong: entity=%s payload=%s", entityID, payload)
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate audit rows: %v", err)
+	}
+	want := map[string]int{
+		actionImportStarted: 3, actionPageCommitted: 3, actionImportFailed: 1,
+		actionItemMapped: 1, actionProposalDecided: 1,
+	}
+	for action, n := range want {
+		if counts[action] != n {
+			t.Errorf("audit count for %s = %d, want %d (all: %v)", action, counts[action], n, counts)
+		}
+	}
+}
