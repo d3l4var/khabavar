@@ -47,6 +47,11 @@
   یا تغییر snapshot هیچ رکورد تحریریه/محصولی را پاک نمی‌کند.
 - replay همان snapshot/صفحه همگرا است (upsert روی tuple؛ unique روی پیشنهاد PENDING
   و قرنطینه).
+- تأیید پیشنهاد قیمت دو مرحله‌ای است: ابتدا claim اتمیک روی پیشنهاد `PENDING`
+  (`approval_claimed_at`، قابل تصاحب پس از ۵ دقیقه)، سپس ساخت `price record` در
+  وضعیت PENDING و در پایان ثبت تصمیم با پاک‌کردن claim. دو تأیید هم‌زمان هرگز دو
+  `price record` نمی‌سازند؛ رد کردن نیز تا وقتی claim فعال است `409
+  proposal_in_progress` می‌گیرد.
 - همبستگی (NFR-14): میان‌افزار `log.TraceHeaders` برای هر درخواست `X-Trace-Id`
   می‌سازد/حفظ می‌کند و در context می‌گذارد؛ پاسخ‌های خطای ماژول و ردیف‌های ممیزی
   `partner.import.*` همین `trace_id` را حمل می‌کنند (بدون هیچ payload حساس).

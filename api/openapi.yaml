@@ -3919,5 +3919,5 @@ paths:
         "200": { description: تصمیم ثبت شد }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "409": { description: پیشنهاد قبلاً تصمیم گرفته شده یا variant هزینهٔ معتبر ندارد }
+        "409": { description: پیشنهاد قبلاً تصمیم گرفته شده/در حال تصمیم است (proposal_decided|proposal_in_progress) یا variant هزینهٔ معتبر ندارد }
 

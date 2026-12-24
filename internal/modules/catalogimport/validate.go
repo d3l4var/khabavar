@@ -31,11 +31,12 @@ var (
 	ErrVariantNotFound = errors.New("catalogimport: mapped variant not found")
 	ErrInvalidMapping  = errors.New("catalogimport: invalid variant mapping")
 
-	ErrProposalNotFound  = errors.New("catalogimport: price proposal not found")
-	ErrProposalDecided   = errors.New("catalogimport: price proposal already decided")
-	ErrProposalNotMapped = errors.New("catalogimport: source item is not mapped to a variant")
-	ErrInvalidDecision   = errors.New("catalogimport: decision must be approve or reject")
-	ErrInvalidFilter     = errors.New("catalogimport: invalid status filter")
+	ErrProposalNotFound   = errors.New("catalogimport: price proposal not found")
+	ErrProposalDecided    = errors.New("catalogimport: price proposal already decided")
+	ErrProposalInProgress = errors.New("catalogimport: price proposal is being decided by another request")
+	ErrProposalNotMapped  = errors.New("catalogimport: source item is not mapped to a variant")
+	ErrInvalidDecision    = errors.New("catalogimport: decision must be approve or reject")
+	ErrInvalidFilter      = errors.New("catalogimport: invalid status filter")
 
 	// ErrNoValidCost mirrors pricing.ErrNoValidCost across the module boundary via the
 	// composition-root adapter: a proposal cannot become a price record while the variant

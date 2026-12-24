@@ -410,6 +410,10 @@ func (s *Service) DecideProposal(ctx context.Context, proposalID, decision, note
 		if s.prices == nil {
 			return nil, ErrPriceRecording
 		}
+		// ادعای اتمیک پیش از ساخت price record تا دو تأیید هم‌زمان دو رکورد نسازند.
+		if err := s.store.ClaimProposal(ctx, proposalID); err != nil {
+			return nil, err
+		}
 		validFrom := s.now().UTC()
 		if proposal.ValidFrom != nil {
 			validFrom = *proposal.ValidFrom
@@ -422,6 +426,7 @@ func (s *Service) DecideProposal(ctx context.Context, proposalID, decision, note
 			ValidUntil:   proposal.ValidUntil,
 		})
 		if err != nil {
+			_ = s.store.ReleaseProposalClaim(ctx, proposalID)
 			if errors.Is(err, ErrNoValidCost) {
 				return nil, ErrNoValidCost
 			}
