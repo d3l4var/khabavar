@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func validPricedItem() PartnerItem {
@@ -286,5 +289,157 @@ func TestPartnerClientErrorsNeverLeakTokenOrCursor(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), sentinelToken) || strings.Contains(logs.String(), sentinelCursor) {
 		t.Fatalf("captured slog output must not contain the token or cursor: %q", logs.String())
+	}
+}
+
+func validEmptyPageJSON() string {
+	return `{"contract_version":"1.0","snapshot_id":"snap-000000000000000000001","items":[],"has_more":false,"next_cursor":null}`
+}
+
+// TestHTTPPartnerRetriesRateLimitAfterRetryAfter: a 429 must be retried only after
+// Retry-After (with jitter applied on top), and succeed once the producer recovers.
+func TestHTTPPartnerRetriesRateLimitAfterRetryAfter(t *testing.T) {
+	var mu sync.Mutex
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requests++
+		n := requests
+		mu.Unlock()
+		if n <= 2 {
+			w.Header().Set("Retry-After", "3")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"type":"urn:keyavar:problem:rate_limited","code":"rate_limited","retryable":true}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(validEmptyPageJSON()))
+	}))
+	defer server.Close()
+
+	var sleeps []time.Duration
+	client := NewHTTPPartner(server.URL, "tok", server.Client())
+	client.sleep = func(_ context.Context, d time.Duration) error { sleeps = append(sleeps, d); return nil }
+	client.jitter = func(d time.Duration) time.Duration { return d }
+
+	if _, err := client.GetPage(context.Background(), "snap-000000000000000000001", "cursor-1"); err != nil {
+		t.Fatalf("GetPage after rate-limit retries: %v", err)
+	}
+	if len(sleeps) != 2 || sleeps[0] != 3*time.Second || sleeps[1] != 3*time.Second {
+		t.Fatalf("expected two 3s waits honouring Retry-After, got %v", sleeps)
+	}
+	if requests != 3 {
+		t.Fatalf("expected 3 requests, got %d", requests)
+	}
+}
+
+func TestDefaultJitterBounds(t *testing.T) {
+	base := 10 * time.Second
+	for i := 0; i < 40; i++ {
+		d := defaultJitter(base)
+		if d < base || d >= base+base/5 {
+			t.Fatalf("jitter out of 0-20%% bounds: %v", d)
+		}
+	}
+}
+
+// TestHTTPPartnerRetryBoundsAndClassification covers bounded retries for 429, 503 and
+// retryable/non-retryable 500 responses and the sentinel each one produces.
+func TestHTTPPartnerRetryBoundsAndClassification(t *testing.T) {
+	cases := []struct {
+		name      string
+		status    int
+		body      string
+		retryHdr  string
+		maxRet    int
+		wantErr   error
+		wantCalls int
+		wantSleep []time.Duration
+	}{
+		{"rate limit exhausted", http.StatusTooManyRequests, `{"retryable":true}`, "", 2, ErrPartnerRateLimited, 3, []time.Duration{time.Second, time.Second}},
+		{"rate limit honours header", http.StatusTooManyRequests, `{"retryable":true}`, "5", 1, ErrPartnerRateLimited, 2, []time.Duration{5 * time.Second}},
+		{"503 exhausted backoff", http.StatusServiceUnavailable, `{"retryable":true}`, "", 2, ErrPartnerUnavailable, 3, []time.Duration{time.Second, 2 * time.Second}},
+		{"503 honours retry-after", http.StatusServiceUnavailable, `{"retryable":true}`, "7", 1, ErrPartnerUnavailable, 2, []time.Duration{7 * time.Second}},
+		{"500 retryable exhausted", http.StatusInternalServerError, `{"retryable":true}`, "", 1, ErrPartnerUnavailable, 2, []time.Duration{time.Second}},
+		{"500 non-retryable immediate", http.StatusInternalServerError, `{"retryable":false}`, "", 3, ErrPartnerUnavailable, 1, nil},
+		{"500 plain body immediate", http.StatusInternalServerError, `oops`, "", 3, ErrPartnerUnavailable, 1, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				if tc.retryHdr != "" {
+					w.Header().Set("Retry-After", tc.retryHdr)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+			var sleeps []time.Duration
+			client := NewHTTPPartner(server.URL, "tok", server.Client())
+			client.maxRetries = tc.maxRet
+			client.sleep = func(_ context.Context, d time.Duration) error { sleeps = append(sleeps, d); return nil }
+			client.jitter = func(d time.Duration) time.Duration { return d }
+			_, err := client.GetPage(context.Background(), "snap-000000000000000000001", "c")
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("error = %v, want %v", err, tc.wantErr)
+			}
+			if calls != tc.wantCalls {
+				t.Fatalf("calls = %d, want %d", calls, tc.wantCalls)
+			}
+			if len(sleeps) != len(tc.wantSleep) {
+				t.Fatalf("sleeps = %v, want %v", sleeps, tc.wantSleep)
+			}
+			for i := range sleeps {
+				if sleeps[i] != tc.wantSleep[i] {
+					t.Fatalf("sleeps = %v, want %v", sleeps, tc.wantSleep)
+				}
+			}
+		})
+	}
+}
+
+// TestHTTPPartnerRetryable500Recovers: a retryable 500 followed by success must recover.
+func TestHTTPPartnerRetryable500Recovers(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"retryable":true}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(validEmptyPageJSON()))
+	}))
+	defer server.Close()
+	var sleeps []time.Duration
+	client := NewHTTPPartner(server.URL, "tok", server.Client())
+	client.sleep = func(_ context.Context, d time.Duration) error { sleeps = append(sleeps, d); return nil }
+	client.jitter = func(d time.Duration) time.Duration { return d }
+	if _, err := client.CreateSnapshot(context.Background(), SnapshotRequest{IncludeInactive: true, IdempotencyKey: "imp-1"}); err != nil {
+		t.Fatalf("retryable 500 must recover: %v", err)
+	}
+	if calls != 2 || len(sleeps) != 1 || sleeps[0] != time.Second {
+		t.Fatalf("calls=%d sleeps=%v", calls, sleeps)
+	}
+}
+
+// TestWriteImportErrRateLimited: exhausted partner rate limiting surfaces as 429
+// partner_rate_limited (retryable) instead of a generic 502.
+func TestWriteImportErrRateLimited(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeImportErr(rec, fmt.Errorf("%w: after 4 retries", ErrPartnerRateLimited))
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("expected 429, got %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), `"code":"partner_rate_limited"`) {
+		t.Fatalf("expected partner_rate_limited code, got %s", rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	writeImportErr(rec, ErrPartnerUnavailable)
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("unavailable must stay 502, got %d", rec.Code)
 	}
 }

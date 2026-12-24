@@ -3,11 +3,13 @@ package catalogimport
 import (
 	"bytes"
 	"context"
+	cryptorand "crypto/rand"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -27,11 +29,18 @@ type PartnerSource interface {
 	GetPage(ctx context.Context, snapshotID, cursor string) (*PartnerPage, error)
 }
 
+// defaultPartnerRetries bounds retries for retryable partner responses (429/503 and
+// retryable 500) so an import cannot spin forever on a broken producer.
+const defaultPartnerRetries = 4
+
 // HTTPPartner calls the Baaravar partner API (/partner/v1) per contract v0.2.
 type HTTPPartner struct {
-	baseURL string
-	token   string
-	client  *http.Client
+	baseURL    string
+	token      string
+	client     *http.Client
+	maxRetries int
+	sleep      func(context.Context, time.Duration) error
+	jitter     func(time.Duration) time.Duration
 }
 
 // NewHTTPPartner builds the real adapter. baseURL is the Baaravar origin; token is
@@ -40,38 +49,148 @@ func NewHTTPPartner(baseURL, token string, client *http.Client) *HTTPPartner {
 	if client == nil {
 		client = &http.Client{Timeout: 30 * time.Second}
 	}
-	return &HTTPPartner{baseURL: strings.TrimRight(baseURL, "/"), token: token, client: client}
+	return &HTTPPartner{
+		baseURL: strings.TrimRight(baseURL, "/"), token: token, client: client,
+		maxRetries: defaultPartnerRetries, sleep: sleepCtx, jitter: defaultJitter,
+	}
 }
 
 func (p *HTTPPartner) do(ctx context.Context, req *http.Request) (*PartnerPage, error) {
 	req.Header.Set("Authorization", "Bearer "+p.token)
-	// #nosec G704 -- base URL comes from trusted deployment config (KH_BAARAVAR_BASE_URL), not user input
-	resp, err := p.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrPartnerUnavailable, err)
+	maxRetries := p.maxRetries
+	if maxRetries < 0 {
+		maxRetries = 0
 	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	attempt := 0
+	for {
+		// #nosec G704 -- base URL comes from trusted deployment config (KH_BAARAVAR_BASE_URL), not user input
+		resp, err := p.client.Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrPartnerUnavailable, err)
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+		_ = resp.Body.Close()
 
-	switch resp.StatusCode {
-	case http.StatusOK, http.StatusCreated:
-	case http.StatusUnauthorized:
-		return nil, ErrPartnerUnauthorized
-	case http.StatusForbidden:
-		return nil, ErrPartnerUnauthorized
-	case http.StatusGone:
-		return nil, ErrSnapshotExpired
-	case http.StatusNotFound:
-		return nil, ErrPartnerNotFound
-	default:
-		return nil, fmt.Errorf("%w: status %d", ErrPartnerUnavailable, resp.StatusCode)
-	}
+		var delay time.Duration
+		switch resp.StatusCode {
+		case http.StatusOK, http.StatusCreated:
+			var page PartnerPage
+			if err := json.Unmarshal(body, &page); err != nil {
+				return nil, fmt.Errorf("%w: invalid JSON page: %v", ErrPartnerUnavailable, err)
+			}
+			return &page, nil
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return nil, ErrPartnerUnauthorized
+		case http.StatusGone:
+			return nil, ErrSnapshotExpired
+		case http.StatusNotFound:
+			return nil, ErrPartnerNotFound
+		case http.StatusTooManyRequests:
+			// §8: retry only after Retry-After, with jitter.
+			if attempt >= maxRetries {
+				return nil, fmt.Errorf("%w (after %d retries)", ErrPartnerRateLimited, attempt)
+			}
+			delay = parseRetryAfter(resp.Header.Get("Retry-After"), time.Second)
+		case http.StatusServiceUnavailable:
+			// §8: retry after Retry-After with bounded exponential backoff.
+			if attempt >= maxRetries {
+				return nil, fmt.Errorf("%w: status 503 after %d retries", ErrPartnerUnavailable, attempt)
+			}
+			delay = parseRetryAfter(resp.Header.Get("Retry-After"), time.Second<<uint(attempt))
+			if delay > 30*time.Second {
+				delay = 30 * time.Second
+			}
+		case http.StatusInternalServerError:
+			// §8: retry only when retryable=true, bounded.
+			if !problemRetryable(body) || attempt >= maxRetries {
+				return nil, fmt.Errorf("%w: status 500", ErrPartnerUnavailable)
+			}
+			delay = time.Second << uint(attempt)
+			if delay > 30*time.Second {
+				delay = 30 * time.Second
+			}
+		default:
+			return nil, fmt.Errorf("%w: status %d", ErrPartnerUnavailable, resp.StatusCode)
+		}
 
-	var page PartnerPage
-	if err := json.Unmarshal(body, &page); err != nil {
-		return nil, fmt.Errorf("%w: invalid JSON page: %v", ErrPartnerUnavailable, err)
+		if err := p.wait(ctx, delay); err != nil {
+			return nil, err
+		}
+		attempt++
+		if req.GetBody != nil {
+			next, err := req.GetBody()
+			if err != nil {
+				return nil, fmt.Errorf("%w: rewind request body: %v", ErrPartnerUnavailable, err)
+			}
+			req.Body = next
+		}
 	}
-	return &page, nil
+}
+
+// wait sleeps for delay plus jitter, honouring context cancellation.
+func (p *HTTPPartner) wait(ctx context.Context, base time.Duration) error {
+	if base <= 0 {
+		base = time.Second
+	}
+	d := base
+	if p.jitter != nil {
+		d = p.jitter(base)
+	}
+	if d < 0 {
+		d = 0
+	}
+	if p.sleep != nil {
+		return p.sleep(ctx, d)
+	}
+	return sleepCtx(ctx, d)
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// defaultJitter adds 0–20% to the base delay (contract §8 "with jitter") using
+// crypto/rand so gosec does not treat it as weak randomness.
+func defaultJitter(base time.Duration) time.Duration {
+	if base <= 0 {
+		return base
+	}
+	var b [2]byte
+	n := 0
+	if _, err := cryptorand.Read(b[:]); err == nil {
+		n = int(b[0])<<8 | int(b[1])
+	}
+	extra := time.Duration(n%200) * base / 1000 // 0..19.9% of base
+	return base + extra
+}
+
+// parseRetryAfter reads an integer-seconds Retry-After header, falling back to def
+// when the header is missing or malformed.
+func parseRetryAfter(v string, def time.Duration) time.Duration {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return def
+	}
+	return time.Duration(n) * time.Second
+}
+
+// problemRetryable reports whether a problem+json body marks the failure retryable.
+func problemRetryable(body []byte) bool {
+	var p struct {
+		Retryable bool `json:"retryable"`
+	}
+	return json.Unmarshal(body, &p) == nil && p.Retryable
 }
 
 // CreateSnapshot calls POST /partner/v1/catalog/snapshots and returns the first page.

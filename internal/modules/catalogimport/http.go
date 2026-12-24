@@ -59,6 +59,8 @@ func writeImportErr(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusConflict, "proposal_not_mapped", "source item is not mapped to a variant")
 	case errors.Is(err, ErrNoValidCost):
 		writeErr(w, http.StatusConflict, "no_valid_cost", "variant has no currently-valid cost record")
+	case errors.Is(err, ErrPartnerRateLimited):
+		writeErr(w, http.StatusTooManyRequests, "partner_rate_limited", "partner rate limit exceeded; retry later")
 	case errors.Is(err, ErrPartnerUnauthorized):
 		writeErr(w, http.StatusBadGateway, "partner_auth_failed", "partner rejected the configured credential")
 	case errors.Is(err, ErrPartnerNotFound):
