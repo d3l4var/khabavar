@@ -45,6 +45,7 @@ func NewHTTPPartner(baseURL, token string, client *http.Client) *HTTPPartner {
 
 func (p *HTTPPartner) do(ctx context.Context, req *http.Request) (*PartnerPage, error) {
 	req.Header.Set("Authorization", "Bearer "+p.token)
+	// #nosec G704 -- base URL comes from trusted deployment config (KH_BAARAVAR_BASE_URL), not user input
 	resp, err := p.client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrPartnerUnavailable, err)
@@ -83,7 +84,7 @@ func (p *HTTPPartner) CreateSnapshot(ctx context.Context, req SnapshotRequest) (
 	if err != nil {
 		return nil, err
 	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost,
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, // #nosec G704 -- trusted config base URL
 		p.baseURL+"/partner/v1/catalog/snapshots", bytes.NewReader(raw))
 	if err != nil {
 		return nil, err
@@ -100,6 +101,7 @@ func (p *HTTPPartner) CreateSnapshot(ctx context.Context, req SnapshotRequest) (
 func (p *HTTPPartner) GetPage(ctx context.Context, snapshotID, cursor string) (*PartnerPage, error) {
 	u := p.baseURL + "/partner/v1/catalog/snapshots/" + url.PathEscape(snapshotID) +
 		"/pages?cursor=" + url.QueryEscape(cursor)
+	// #nosec G704 -- trusted config base URL; path/query values are escaped
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
