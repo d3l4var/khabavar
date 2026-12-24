@@ -913,3 +913,79 @@ func TestPG_ProposalReconcile(t *testing.T) {
 		t.Fatalf("s7: expected a new pending proposal at 120000, got %+v", rows)
 	}
 }
+
+// TestPG_OmittedItemIsNotATombstone covers FR-A-07: an item omitted from a later
+// snapshot is simply absent — it is never turned into a tombstone; only an explicit
+// item_state=inactive with deactivated_at counts as a tombstone, and the previously
+// staged row/proposal is left untouched until such a tombstone arrives.
+func TestPG_OmittedItemIsNotATombstone(t *testing.T) {
+	pool, _, svc := setupImport(t)
+	ctx := context.Background()
+	adminID := seedAdmin(t, pool)
+	svc.SetAuditor(&recordingAudit{})
+
+	runPage := func(snapID string, items []PartnerItem) *Run {
+		t.Helper()
+		svc.source = &scriptedPartner{createPage: testPage(snapID, 10, items, false, nil)}
+		run, err := svc.StartImport(ctx, adminID)
+		if err != nil {
+			t.Fatalf("StartImport %s: %v", snapID, err)
+		}
+		return run
+	}
+	findItem := func(productID string) *SourceItem {
+		t.Helper()
+		items, _, err := svc.ListSourceItems(ctx, 1, 20)
+		if err != nil {
+			t.Fatalf("ListSourceItems: %v", err)
+		}
+		for i := range items {
+			if items[i].SourceProductID == productID {
+				return &items[i]
+			}
+		}
+		t.Fatalf("item %s not staged", productID)
+		return nil
+	}
+
+	// snapshot 1: two active priced items
+	r1 := runPage("snap-omit-0000000000000001", []PartnerItem{paidItem("p-keep"), paidItem("p-drop")})
+	if r1.ItemsImported != 2 || r1.ItemsTombstoned != 0 {
+		t.Fatalf("snapshot 1: %+v", r1)
+	}
+
+	// snapshot 2: p-drop omitted → it must stay active (no synthesized tombstone)
+	r2 := runPage("snap-omit-0000000000000002", []PartnerItem{paidItem("p-keep")})
+	if r2.ItemsImported != 1 || r2.ItemsTombstoned != 0 || r2.ItemsQuarantined != 0 {
+		t.Fatalf("snapshot 2 must not report a tombstone for an omitted item: %+v", r2)
+	}
+	drop := findItem("p-drop")
+	if drop.ItemState != ItemStateActive || drop.DeactivatedAt != nil {
+		t.Fatalf("omitted item must remain active without deactivated_at: %+v", drop)
+	}
+	if drop.LastSnapshotID != "snap-omit-0000000000000001" {
+		t.Fatalf("omitted item must keep the snapshot that last carried it, got %s", drop.LastSnapshotID)
+	}
+	q, err := svc.ListQuarantine(ctx, "snap-omit-0000000000000002")
+	if err != nil || len(q) != 0 {
+		t.Fatalf("omission must not be quarantined: %v (%d)", err, len(q))
+	}
+	_, ptotal, _ := svc.ListProposals(ctx, "", 1, 20)
+	if ptotal != 2 {
+		t.Fatalf("proposals of the omitted item must stay untouched, total=%d", ptotal)
+	}
+
+	// snapshot 3: explicit tombstone (inactive + deactivated_at, price null)
+	tomb := paidItem("p-drop")
+	tomb.ItemState = ItemStateInactive
+	tomb.Price = nil
+	tomb.DeactivatedAt = strPtr("2026-12-23T10:00:00Z")
+	r3 := runPage("snap-omit-0000000000000003", []PartnerItem{paidItem("p-keep"), tomb})
+	if r3.ItemsTombstoned != 1 || r3.ItemsImported != 2 {
+		t.Fatalf("snapshot 3 must record one explicit tombstone: %+v", r3)
+	}
+	drop = findItem("p-drop")
+	if drop.ItemState != ItemStateInactive || drop.DeactivatedAt == nil {
+		t.Fatalf("explicit tombstone must mark the item inactive with deactivated_at: %+v", drop)
+	}
+}
