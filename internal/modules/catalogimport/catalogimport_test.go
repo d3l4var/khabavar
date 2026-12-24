@@ -1,0 +1,242 @@
+package catalogimport
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func validPricedItem() PartnerItem {
+	return PartnerItem{
+		SourceProductID: "p-1", SourceProductUnitID: "pu-1", SourceUnitID: "unit-piece",
+		SKU: strPtr("SKU-1"), ProductName: "کالا", UnitName: "عدد",
+		ItemState: ItemStateActive, FactorNumerator: "1", FactorDenominator: "1",
+		Price: &PartnerPrice{
+			Status: PriceStatusPriced, AmountRial: strPtr("125000"), Currency: "IRR",
+			ValidFrom: strPtr("2026-12-23T00:00:00Z"), ValidUntil: strPtr("2026-12-31T00:00:00Z"),
+		},
+		SourceUpdatedAt: "2026-12-23T11:00:00Z",
+	}
+}
+
+func TestValidateItemAcceptsValidVariants(t *testing.T) {
+	// priced active
+	v, reason, _ := validateItem(validPricedItem())
+	if reason != "" {
+		t.Fatalf("priced active item rejected: %s", reason)
+	}
+	if v.PriceStatus != PriceStatusPriced || v.PriceAmountRial == nil || *v.PriceAmountRial != 125000 {
+		t.Fatalf("priced normalization wrong: %+v", v)
+	}
+	if v.FactorNumerator != 1 || v.FactorDenominator != 1 {
+		t.Fatalf("factor parse wrong: %+v", v)
+	}
+
+	// unpriced active
+	it := validPricedItem()
+	it.Price = &PartnerPrice{Status: PriceStatusUnpriced, Currency: "IRR"}
+	if _, reason, _ := validateItem(it); reason != "" {
+		t.Fatalf("unpriced active rejected: %s", reason)
+	}
+
+	// inactive tombstone without price
+	it = validPricedItem()
+	it.ItemState = ItemStateInactive
+	it.Price = nil
+	it.DeactivatedAt = strPtr("2026-12-22T00:00:00Z")
+	if _, reason, _ := validateItem(it); reason != "" {
+		t.Fatalf("tombstone rejected: %s", reason)
+	}
+
+	// null sku is allowed
+	it = validPricedItem()
+	it.SKU = nil
+	if _, reason, _ := validateItem(it); reason != "" {
+		t.Fatalf("null sku rejected: %s", reason)
+	}
+}
+
+func TestValidateItemQuarantinesInvalid(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*PartnerItem)
+		reason string
+	}{
+		{"unknown item_state", func(i *PartnerItem) { i.ItemState = "archived" }, ReasonUnknownEnum},
+		{"unknown price status", func(i *PartnerItem) { i.Price.Status = "free" }, ReasonUnknownEnum},
+		{"empty product id", func(i *PartnerItem) { i.SourceProductID = "" }, ReasonInvalidField},
+		{"id with space", func(i *PartnerItem) { i.SourceUnitID = "unit piece" }, ReasonInvalidField},
+		{"empty product name", func(i *PartnerItem) { i.ProductName = "" }, ReasonInvalidField},
+		{"empty sku string", func(i *PartnerItem) { i.SKU = strPtr("") }, ReasonInvalidField},
+		{"long sku", func(i *PartnerItem) { i.SKU = strPtr(strings.Repeat("s", 129)) }, ReasonInvalidField},
+		{"zero factor", func(i *PartnerItem) { i.FactorNumerator = "0" }, ReasonInvalidFactor},
+		{"leading zero factor", func(i *PartnerItem) { i.FactorNumerator = "01" }, ReasonInvalidFactor},
+		{"negative factor", func(i *PartnerItem) { i.FactorNumerator = "-2" }, ReasonInvalidFactor},
+		{"huge factor", func(i *PartnerItem) { i.FactorDenominator = "99999999999999999999" }, ReasonInvalidFactor},
+		{"active without price", func(i *PartnerItem) { i.Price = nil }, ReasonInvalidPrice},
+		{"priced missing amount", func(i *PartnerItem) { i.Price.AmountRial = nil }, ReasonInvalidPrice},
+		{"priced leading zero", func(i *PartnerItem) { i.Price.AmountRial = strPtr("0125") }, ReasonInvalidPrice},
+		{"priced negative", func(i *PartnerItem) { i.Price.AmountRial = strPtr("-1") }, ReasonInvalidPrice},
+		{"priced int64 overflow", func(i *PartnerItem) { i.Price.AmountRial = strPtr("9223372036854775808") }, ReasonInvalidPrice},
+		{"priced wrong currency", func(i *PartnerItem) { i.Price.Currency = "USD" }, ReasonInvalidPrice},
+		{"validity order", func(i *PartnerItem) { i.Price.ValidUntil = strPtr("2026-12-22T00:00:00Z") }, ReasonInvalidPrice},
+		{"unpriced with amount", func(i *PartnerItem) {
+			i.Price = &PartnerPrice{Status: PriceStatusUnpriced, AmountRial: strPtr("10"), Currency: "IRR"}
+		}, ReasonInvalidPrice},
+		{"active with deactivated_at", func(i *PartnerItem) { i.DeactivatedAt = strPtr("2026-12-22T00:00:00Z") }, ReasonInvalidField},
+		{"inactive without deactivated_at", func(i *PartnerItem) { i.ItemState = ItemStateInactive }, ReasonInvalidField},
+		{"timestamp with offset", func(i *PartnerItem) { i.SourceUpdatedAt = "2026-12-23T15:30:00+03:30" }, ReasonInvalidTime},
+		{"bad timestamp", func(i *PartnerItem) { i.SourceUpdatedAt = "not-a-time" }, ReasonInvalidTime},
+	}
+	for _, tc := range cases {
+		it := validPricedItem()
+		tc.mutate(&it)
+		_, reason, detail := validateItem(it)
+		if reason != tc.reason {
+			t.Errorf("%s: reason = %q (%s), want %q", tc.name, reason, detail, tc.reason)
+		}
+		if detail == "" {
+			t.Errorf("%s: empty quarantine detail", tc.name)
+		}
+	}
+}
+
+func validPage() *PartnerPage {
+	return &PartnerPage{
+		ContractVersion: ContractVersion, SnapshotID: "snap-000000000000000000001",
+		SourceSystem: SourceSystem, SourceInstanceID: "00000000-0000-4000-8000-000000000001",
+		GeneratedAt: "2026-12-23T12:00:00Z", ExpiresAt: "2026-12-24T12:00:00Z",
+		IncludeInactive: true, PageSize: 200, HasMore: false, NextCursor: nil,
+	}
+}
+
+func TestValidatePageHeader(t *testing.T) {
+	if err := validatePageHeader(validPage(), "", "", 0); err != nil {
+		t.Fatalf("valid page rejected: %v", err)
+	}
+	withCursor := validPage()
+	withCursor.HasMore = true
+	withCursor.NextCursor = strPtr("cursor-1")
+	if err := validatePageHeader(withCursor, withCursor.SnapshotID, withCursor.SourceInstanceID, 200); err != nil {
+		t.Fatalf("valid page with cursor rejected: %v", err)
+	}
+
+	cases := []struct {
+		name string
+		mut  func(*PartnerPage)
+	}{
+		{"wrong contract version", func(p *PartnerPage) { p.ContractVersion = "2.0" }},
+		{"wrong source system", func(p *PartnerPage) { p.SourceSystem = "other" }},
+		{"non-canonical instance", func(p *PartnerPage) { p.SourceInstanceID = "not-uuid" }},
+		{"short snapshot id", func(p *PartnerPage) { p.SnapshotID = "snap-1" }},
+		{"include_inactive false", func(p *PartnerPage) { p.IncludeInactive = false }},
+		{"page size zero", func(p *PartnerPage) { p.PageSize = 0 }},
+		{"page size 501", func(p *PartnerPage) { p.PageSize = 501 }},
+		{"items exceed page size", func(p *PartnerPage) { p.PageSize = 1; p.Items = make([]PartnerItem, 2) }},
+		{"non-UTC timestamp", func(p *PartnerPage) { p.GeneratedAt = "2026-12-23T12:00:00+03:30" }},
+		{"expires before generated", func(p *PartnerPage) { p.ExpiresAt = "2026-12-23T11:00:00Z" }},
+		{"has_more without cursor", func(p *PartnerPage) { p.HasMore = true }},
+		{"terminal with cursor", func(p *PartnerPage) { p.NextCursor = strPtr("cursor-x") }},
+	}
+	for _, tc := range cases {
+		p := validPage()
+		tc.mut(p)
+		if err := validatePageHeader(p, "", "", 0); !errors.Is(err, ErrInvalidPage) {
+			t.Errorf("%s: expected ErrInvalidPage, got %v", tc.name, err)
+		}
+	}
+
+	// mismatches against the run identity
+	p := validPage()
+	if err := validatePageHeader(p, "snap-other-0000000000001", "", 0); !errors.Is(err, ErrInvalidPage) {
+		t.Errorf("snapshot mismatch must be rejected, got %v", err)
+	}
+	if err := validatePageHeader(p, p.SnapshotID, "11111111-1111-4111-8111-111111111111", 0); !errors.Is(err, ErrInvalidPage) {
+		t.Errorf("instance mismatch must be rejected, got %v", err)
+	}
+	if err := validatePageHeader(p, p.SnapshotID, p.SourceInstanceID, 100); !errors.Is(err, ErrInvalidPage) {
+		t.Errorf("page_size mismatch must be rejected, got %v", err)
+	}
+}
+
+func TestHTTPPartnerMapsStatuses(t *testing.T) {
+	var calls []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path+"?"+r.URL.RawQuery)
+		if r.Header.Get("Authorization") != "Bearer testcred" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"code":"unauthenticated"}`))
+			return
+		}
+		switch r.URL.Path {
+		case "/partner/v1/catalog/snapshots":
+			if r.Header.Get("Idempotency-Key") == "" {
+				t.Errorf("Idempotency-Key header missing on create")
+			}
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"contract_version":"1.0","snapshot_id":"snap-000000000000000000001","items":[],"has_more":false,"next_cursor":null}`))
+		case "/partner/v1/catalog/snapshots/snap-expired/pages":
+			w.WriteHeader(http.StatusGone)
+		case "/partner/v1/catalog/snapshots/snap-broken/pages":
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"contract_version":"1.0","items":[],"has_more":false,"next_cursor":null}`))
+		}
+	}))
+	defer srv.Close()
+
+	client := NewHTTPPartner(srv.URL, "testcred", srv.Client())
+	ctx := context.Background()
+
+	page, err := client.CreateSnapshot(ctx, SnapshotRequest{IncludeInactive: true, IdempotencyKey: "imp-1"})
+	if err != nil || page.SnapshotID == "" {
+		t.Fatalf("create snapshot: page=%v err=%v", page, err)
+	}
+	if _, err := client.GetPage(ctx, "snap-ok", "cursor-1"); err != nil {
+		t.Fatalf("get page: %v", err)
+	}
+	if _, err := client.GetPage(ctx, "snap-expired", "c"); !errors.Is(err, ErrSnapshotExpired) {
+		t.Fatalf("410 must map to ErrSnapshotExpired, got %v", err)
+	}
+	if _, err := client.GetPage(ctx, "snap-broken", "c"); !errors.Is(err, ErrPartnerUnavailable) {
+		t.Fatalf("500 must map to ErrPartnerUnavailable, got %v", err)
+	}
+	unauthClient := NewHTTPPartner(srv.URL, "wrongcred", srv.Client())
+	if _, err := unauthClient.CreateSnapshot(ctx, SnapshotRequest{IncludeInactive: true, IdempotencyKey: "imp-2"}); !errors.Is(err, ErrPartnerUnauthorized) {
+		t.Fatalf("401 must map to ErrPartnerUnauthorized, got %v", err)
+	}
+	if len(calls) == 0 || !strings.Contains(calls[0], "POST /partner/v1/catalog/snapshots") {
+		t.Fatalf("unexpected calls: %v", calls)
+	}
+}
+
+func TestMockPartnerProducesValidPages(t *testing.T) {
+	mock := NewMockPartner()
+	ctx := context.Background()
+	page1, err := mock.CreateSnapshot(ctx, SnapshotRequest{IncludeInactive: true, IdempotencyKey: "k"})
+	if err != nil {
+		t.Fatalf("mock create: %v", err)
+	}
+	if err := validatePageHeader(page1, "", "", 0); err != nil {
+		t.Fatalf("mock page1 invalid: %v", err)
+	}
+	for _, it := range page1.Items {
+		if _, reason, detail := validateItem(it); reason != "" {
+			t.Fatalf("mock item invalid: %s (%s)", reason, detail)
+		}
+	}
+	page2, err := mock.GetPage(ctx, page1.SnapshotID, *page1.NextCursor)
+	if err != nil {
+		t.Fatalf("mock page2: %v", err)
+	}
+	if err := validatePageHeader(page2, page1.SnapshotID, page1.SourceInstanceID, page1.PageSize); err != nil {
+		t.Fatalf("mock page2 invalid: %v", err)
+	}
+	if _, err := mock.GetPage(ctx, page1.SnapshotID, "wrong-cursor"); !errors.Is(err, ErrPartnerNotFound) {
+		t.Fatalf("mock unknown cursor must map to ErrPartnerNotFound, got %v", err)
+	}
+}

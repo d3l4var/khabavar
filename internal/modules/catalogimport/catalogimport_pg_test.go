@@ -1,0 +1,741 @@
+package catalogimport
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/khabavar/khabavar/internal/modules/shared"
+	"github.com/khabavar/khabavar/internal/platform/testpg"
+	"github.com/khabavar/khabavar/migrations"
+)
+
+// ---------- test harness ----------
+
+type recordingAudit struct {
+	mu     sync.Mutex
+	events []string
+}
+
+func (a *recordingAudit) Record(_ context.Context, _, actorID, action, entityType, entityID string, _, _ any, _ string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.events = append(a.events, action+"|"+entityType+"|"+entityID+"|"+actorID)
+	return nil
+}
+
+func (a *recordingAudit) has(action string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, e := range a.events {
+		if len(e) >= len(action) && e[:len(action)] == action {
+			return true
+		}
+	}
+	return false
+}
+
+// fakePriceRecorder stands in for the pricing boundary adapter.
+type fakePriceRecorder struct {
+	pool    *pgxpool.Pool
+	hasCost bool
+	calls   int
+}
+
+func (f *fakePriceRecorder) CreatePendingPrice(ctx context.Context, p PendingPrice) (PriceResult, error) {
+	f.calls++
+	if !f.hasCost {
+		return PriceResult{}, ErrNoValidCost
+	}
+	var id string
+	if err := f.pool.QueryRow(ctx,
+		`INSERT INTO product_price_records (variant_id, selling_price, currency, valid_from, valid_until)
+		 VALUES ($1::uuid, $2, $3, $4, $5) RETURNING id::text`,
+		p.VariantID, p.SellingPrice, p.Currency, p.ValidFrom, p.ValidUntil).Scan(&id); err != nil {
+		return PriceResult{}, err
+	}
+	return PriceResult{PriceRecordID: id}, nil
+}
+
+// scriptedPartner is a controllable PartnerSource for edge scenarios.
+type scriptedPartner struct {
+	createPage *PartnerPage
+	createErr  error
+	handlePage func(snapshotID, cursor string) (*PartnerPage, error)
+}
+
+func (p *scriptedPartner) CreateSnapshot(_ context.Context, _ SnapshotRequest) (*PartnerPage, error) {
+	if p.createErr != nil {
+		return nil, p.createErr
+	}
+	return p.createPage, nil
+}
+
+func (p *scriptedPartner) GetPage(_ context.Context, snapshotID, cursor string) (*PartnerPage, error) {
+	if p.handlePage == nil {
+		return nil, ErrPartnerNotFound
+	}
+	return p.handlePage(snapshotID, cursor)
+}
+
+const testInstance = "00000000-0000-4000-8000-000000000001"
+
+func testPage(snapshotID string, pageSize int, items []PartnerItem, hasMore bool, next *string) *PartnerPage {
+	return &PartnerPage{
+		ContractVersion: ContractVersion, SnapshotID: snapshotID, SourceSystem: SourceSystem,
+		SourceInstanceID: testInstance, GeneratedAt: "2026-12-23T12:00:00Z",
+		ExpiresAt: "2026-12-24T12:00:00Z", IncludeInactive: true, PageSize: pageSize,
+		Items: items, HasMore: hasMore, NextCursor: next,
+	}
+}
+
+func paidItem(productID string) PartnerItem {
+	return PartnerItem{
+		SourceProductID: productID, SourceProductUnitID: productID + "-u1", SourceUnitID: "unit-piece",
+		SKU: strPtr("SKU-" + productID), ProductName: "کالای " + productID, UnitName: "عدد",
+		ItemState: ItemStateActive, FactorNumerator: "1", FactorDenominator: "1",
+		Price: &PartnerPrice{Status: PriceStatusPriced, AmountRial: strPtr("125000"), Currency: "IRR",
+			ValidFrom: strPtr("2026-12-23T00:00:00Z")},
+		SourceUpdatedAt: "2026-12-23T11:00:00Z",
+	}
+}
+
+func setupImport(t *testing.T) (*pgxpool.Pool, *DBStore, *Service) {
+	t.Helper()
+	pool, cleanup := testpg.Setup(t)
+	t.Cleanup(cleanup)
+	ctx := context.Background()
+	if err := migrations.ApplyAll(ctx, pool, nil); err != nil {
+		t.Fatalf("apply migrations: %v", err)
+	}
+	store := NewDBStore(pool)
+	return pool, store, NewService(store, NewMockPartner())
+}
+
+func seedAdmin(t *testing.T, pool *pgxpool.Pool) string {
+	t.Helper()
+	var id string
+	email := fmt.Sprintf("admin-%s@test.local", uuid.NewString())
+	if err := pool.QueryRow(context.Background(),
+		`INSERT INTO admin_users (email, full_name, status) VALUES ($1, 'آزمون', 'ACTIVE') RETURNING id::text`,
+		email).Scan(&id); err != nil {
+		t.Fatalf("seed admin: %v", err)
+	}
+	return id
+}
+
+func seedVariant(t *testing.T, pool *pgxpool.Pool, sku string) string {
+	t.Helper()
+	ctx := context.Background()
+	var productID, variantID string
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO products (title, slug, status) VALUES ($1, $2, 'DRAFT') RETURNING id::text`,
+		"محصول "+sku, "p-"+sku).Scan(&productID); err != nil {
+		t.Fatalf("seed product: %v", err)
+	}
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO product_variants (product_id, sku, status) VALUES ($1::uuid, $2, 'ACTIVE') RETURNING id::text`,
+		productID, sku).Scan(&variantID); err != nil {
+		t.Fatalf("seed variant: %v", err)
+	}
+	return variantID
+}
+
+// ---------- tests ----------
+
+// TestPG_ImportHappyPathWithMockPartner walks start → continue → completed, checks
+// staging items, proposals (priced only), tombstones, audit trail and all read methods.
+func TestPG_ImportHappyPathWithMockPartner(t *testing.T) {
+	pool, store, svc := setupImport(t)
+	ctx := context.Background()
+	adminID := seedAdmin(t, pool)
+	audit := &recordingAudit{}
+	svc.SetAuditor(audit)
+
+	run, err := svc.StartImport(ctx, adminID)
+	if err != nil {
+		t.Fatalf("StartImport: %v", err)
+	}
+	if run.State != StateInProgress || run.PagesCommitted != 1 || run.ItemsImported != 2 || run.LastCursor == nil {
+		t.Fatalf("unexpected provisional run: %+v", run)
+	}
+	snapID := run.SnapshotID
+
+	got, err := svc.GetRun(ctx, snapID)
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	if got.SnapshotID != snapID || got.State != StateInProgress {
+		t.Fatalf("GetRun mismatch: %+v", got)
+	}
+	if _, err := svc.GetRun(ctx, "snap-does-not-exist-0001"); !errors.Is(err, ErrRunNotFound) {
+		t.Fatalf("missing run must map to ErrRunNotFound, got %v", err)
+	}
+
+	run, err = svc.ContinueImport(ctx, snapID, adminID)
+	if err != nil {
+		t.Fatalf("ContinueImport: %v", err)
+	}
+	if run.State != StateCompleted || run.PagesCommitted != 2 || run.ItemsImported != 3 ||
+		run.ItemsTombstoned != 1 || run.ItemsQuarantined != 0 || run.LastCursor != nil || run.CompletedAt == nil {
+		t.Fatalf("unexpected completed run: %+v", run)
+	}
+	if _, err := svc.ContinueImport(ctx, snapID, adminID); !errors.Is(err, ErrRunCompleted) {
+		t.Fatalf("continue after completion must be ErrRunCompleted, got %v", err)
+	}
+
+	items, total, err := svc.ListSourceItems(ctx, 1, 20)
+	if err != nil {
+		t.Fatalf("ListSourceItems: %v", err)
+	}
+	if total != 3 || len(items) != 3 {
+		t.Fatalf("expected 3 staged items, got total=%d len=%d", total, len(items))
+	}
+	if items[0].SourceProductID != "mock-product-1" || items[1].SourceProductID != "mock-product-2" ||
+		items[2].SourceProductID != "mock-product-3" {
+		t.Fatalf("items not ordered by contract tuple: %v", []string{items[0].SourceProductID, items[1].SourceProductID, items[2].SourceProductID})
+	}
+	if items[0].PriceStatus != PriceStatusPriced || items[0].PriceAmountRial == nil || *items[0].PriceAmountRial != 125000 {
+		t.Fatalf("priced item fields wrong: %+v", items[0])
+	}
+	if items[0].FactorNumerator != 1 || items[0].FactorDenominator != 1 || items[0].MappedVariantID != nil {
+		t.Fatalf("item identity factor/mapping wrong: %+v", items[0])
+	}
+	if items[1].PriceStatus != PriceStatusUnpriced || items[1].PriceAmountRial != nil {
+		t.Fatalf("unpriced item fields wrong: %+v", items[1])
+	}
+	if items[2].ItemState != ItemStateInactive || items[2].DeactivatedAt == nil {
+		t.Fatalf("tombstone fields wrong: %+v", items[2])
+	}
+
+	props, ptotal, err := svc.ListProposals(ctx, "", 1, 20)
+	if err != nil {
+		t.Fatalf("ListProposals: %v", err)
+	}
+	if ptotal != 1 || len(props) != 1 {
+		t.Fatalf("expected exactly one proposal (priced active only), got %d", ptotal)
+	}
+	p := props[0]
+	if p.Status != ProposalPending || p.ProposedAmountRial != 125000 || p.Currency != "IRR" ||
+		p.SnapshotID != snapID || p.SourceItemID != items[0].ID || p.ValidFrom == nil {
+		t.Fatalf("unexpected proposal: %+v", p)
+	}
+	if _, _, err := svc.ListProposals(ctx, "BOGUS", 1, 20); !errors.Is(err, ErrInvalidFilter) {
+		t.Fatalf("invalid status filter must fail, got %v", err)
+	}
+
+	q, err := svc.ListQuarantine(ctx, snapID)
+	if err != nil {
+		t.Fatalf("ListQuarantine: %v", err)
+	}
+	if len(q) != 0 {
+		t.Fatalf("expected no quarantine rows, got %d", len(q))
+	}
+
+	counts, err := store.CountProposalsByStatus(ctx, snapID)
+	if err != nil {
+		t.Fatalf("CountProposalsByStatus: %v", err)
+	}
+	if counts[ProposalPending] != 1 || len(counts) != 1 {
+		t.Fatalf("unexpected proposal counts: %v", counts)
+	}
+
+	if !audit.has(actionImportStarted) || !audit.has(actionPageCommitted) {
+		t.Fatalf("audit trail missing actions: %v", audit.events)
+	}
+
+	// A second start on the same mock snapshot id hits the unique run constraint;
+	// CreateRun is also exercised directly with duplicate input.
+	if _, err := svc.StartImport(ctx, adminID); !errors.Is(err, ErrRunExists) {
+		t.Fatalf("duplicate snapshot run must map to ErrRunExists, got %v", err)
+	}
+	if err := store.CreateRun(ctx, &Run{
+		SnapshotID: snapID, SourceInstanceID: testInstance, ContractVersion: ContractVersion,
+		IncludeInactive: true, PageSize: 200, State: StateInProgress,
+	}); !errors.Is(err, ErrRunExists) {
+		t.Fatalf("CreateRun duplicate must map to ErrRunExists, got %v", err)
+	}
+}
+
+// TestPG_ImportQuarantineAndReplay: invalid items are quarantined (never dropped
+// silently), the run ends QUARANTINED, and re-committing the same page converges.
+func TestPG_ImportQuarantineAndReplay(t *testing.T) {
+	pool, store, _ := setupImport(t)
+	ctx := context.Background()
+	adminID := seedAdmin(t, pool)
+
+	snapID := "snap-quarantine-0000000000000001"
+	badState := paidItem("p-bad1")
+	badState.ItemState = "archived"
+	badPrice := paidItem("p-bad2")
+	badPrice.Price.AmountRial = strPtr("0125")
+	dup := paidItem("p-ok")
+	page := testPage(snapID, 10, []PartnerItem{paidItem("p-ok"), badState, badPrice, dup}, false, nil)
+
+	svc := NewService(store, &scriptedPartner{createPage: page})
+	svc.SetAuditor(&recordingAudit{})
+
+	run, err := svc.StartImport(ctx, adminID)
+	if err != nil {
+		t.Fatalf("StartImport: %v", err)
+	}
+	if run.State != StateQuarantined || run.ItemsImported != 1 || run.ItemsQuarantined != 3 || run.CompletedAt == nil {
+		t.Fatalf("expected QUARANTINED run with 1 imported / 3 quarantined, got %+v", run)
+	}
+
+	items, total, err := svc.ListSourceItems(ctx, 1, 10)
+	if err != nil || total != 1 || len(items) != 1 {
+		t.Fatalf("only the valid item may be staged: total=%d err=%v", total, err)
+	}
+	_, ptotal, err := svc.ListProposals(ctx, "", 1, 10)
+	if err != nil || ptotal != 1 {
+		t.Fatalf("quarantined items must not create proposals: total=%d err=%v", ptotal, err)
+	}
+
+	q, err := svc.ListQuarantine(ctx, snapID)
+	if err != nil {
+		t.Fatalf("ListQuarantine: %v", err)
+	}
+	if len(q) != 3 {
+		t.Fatalf("expected 3 quarantine rows, got %d: %+v", len(q), q)
+	}
+	reasons := map[string]int{}
+	for _, row := range q {
+		reasons[row.ReasonCode]++
+	}
+	if reasons[ReasonUnknownEnum] != 1 || reasons[ReasonInvalidPrice] != 1 || reasons[ReasonDuplicateID] != 1 {
+		t.Fatalf("unexpected quarantine reasons: %v", reasons)
+	}
+
+	// Replay convergence: commit the same page directly a second time.
+	valid, _, _ := validateItem(paidItem("p-ok"))
+	commit := PageCommit{
+		SourceInstanceID: testInstance, PageNo: 1, Items: []ValidItem{valid},
+		State: StateQuarantined, PagesCommitted: 1, ItemsImported: 1, ItemsQuarantined: 0,
+	}
+	if _, err := store.CommitPage(ctx, snapID, commit); err != nil {
+		t.Fatalf("replay CommitPage: %v", err)
+	}
+	_, total, _ = svc.ListSourceItems(ctx, 1, 10)
+	_, ptotal, _ = svc.ListProposals(ctx, "", 1, 10)
+	if total != 1 || ptotal != 1 {
+		t.Fatalf("replay must converge: items=%d proposals=%d", total, ptotal)
+	}
+	q2, _ := svc.ListQuarantine(ctx, snapID)
+	if len(q2) != 3 {
+		t.Fatalf("replay must not duplicate quarantine rows, got %d", len(q2))
+	}
+
+	// Page-level quarantine helper (invalid page path) is idempotent too.
+	if err := store.AddPageQuarantine(ctx, snapID, 2, ReasonInvalidPage, "page 2 invalid"); err != nil {
+		t.Fatalf("AddPageQuarantine: %v", err)
+	}
+	if err := store.AddPageQuarantine(ctx, snapID, 2, ReasonInvalidPage, "page 2 invalid"); err != nil {
+		t.Fatalf("AddPageQuarantine idempotent: %v", err)
+	}
+	q3, _ := svc.ListQuarantine(ctx, snapID)
+	if len(q3) != 4 {
+		t.Fatalf("expected 4 quarantine rows after page quarantine, got %d", len(q3))
+	}
+}
+
+// TestPG_ImportExpiredSnapshotMarksFailed: partner 410 marks the run FAILED with the
+// error code and keeps the last committed cursor; the run cannot continue.
+func TestPG_ImportExpiredSnapshotMarksFailed(t *testing.T) {
+	pool, store, _ := setupImport(t)
+	ctx := context.Background()
+	adminID := seedAdmin(t, pool)
+
+	snapID := "snap-expired-00000000000000001"
+	page := testPage(snapID, 5, []PartnerItem{paidItem("p-1")}, true, strPtr("cursor-next"))
+	partner := &scriptedPartner{
+		createPage: page,
+		handlePage: func(string, string) (*PartnerPage, error) { return nil, ErrSnapshotExpired },
+	}
+	svc := NewService(store, partner)
+	audit := &recordingAudit{}
+	svc.SetAuditor(audit)
+
+	run, err := svc.StartImport(ctx, adminID)
+	if err != nil {
+		t.Fatalf("StartImport: %v", err)
+	}
+	if allCursor := run.LastCursor; allCursor == nil || *allCursor != "cursor-next" {
+		t.Fatalf("expected committed cursor cursor-next, got %v", run.LastCursor)
+	}
+	if _, err := svc.ContinueImport(ctx, snapID, adminID); !errors.Is(err, ErrSnapshotExpired) {
+		t.Fatalf("expected ErrSnapshotExpired, got %v", err)
+	}
+	failed, err := svc.GetRun(ctx, snapID)
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	if failed.State != StateFailed || failed.LastErrorCode == nil || *failed.LastErrorCode != "snapshot_expired" {
+		t.Fatalf("run must be FAILED with snapshot_expired, got %+v", failed)
+	}
+	if failed.LastCursor == nil || *failed.LastCursor != "cursor-next" {
+		t.Fatal("failed run must keep the last committed cursor for the audit trail")
+	}
+	if _, err := svc.ContinueImport(ctx, snapID, adminID); !errors.Is(err, ErrRunFailed) {
+		t.Fatalf("continue on failed run must be ErrRunFailed, got %v", err)
+	}
+	if !audit.has(actionImportFailed) {
+		t.Fatalf("audit must record import failure: %v", audit.events)
+	}
+}
+
+// TestPG_ImportInvalidPageQuarantinesWithoutAdvancingCursor: a structurally invalid page
+// is quarantined and the cursor/page counter stay unchanged so a retry resumes it.
+func TestPG_ImportInvalidPageQuarantinesWithoutAdvancingCursor(t *testing.T) {
+	pool, store, _ := setupImport(t)
+	ctx := context.Background()
+	adminID := seedAdmin(t, pool)
+
+	snapID := "snap-invalidpage-000000000000001"
+	page1 := testPage(snapID, 5, []PartnerItem{paidItem("p-1")}, true, strPtr("cursor-1"))
+	badPage2 := testPage(snapID, 5, []PartnerItem{paidItem("p-2")}, false, nil)
+	badPage2.ContractVersion = "9.9"
+	partner := &scriptedPartner{
+		createPage: page1,
+		handlePage: func(string, string) (*PartnerPage, error) { return badPage2, nil },
+	}
+	svc := NewService(store, partner)
+	svc.SetAuditor(&recordingAudit{})
+
+	if _, err := svc.StartImport(ctx, adminID); err != nil {
+		t.Fatalf("StartImport: %v", err)
+	}
+	if _, err := svc.ContinueImport(ctx, snapID, adminID); !errors.Is(err, ErrInvalidPage) {
+		t.Fatalf("expected ErrInvalidPage, got %v", err)
+	}
+	run, err := svc.GetRun(ctx, snapID)
+	if err != nil {
+		t.Fatalf("GetRun: %v", err)
+	}
+	if run.State != StateInProgress || run.PagesCommitted != 1 || run.LastCursor == nil || *run.LastCursor != "cursor-1" {
+		t.Fatalf("invalid page must not advance the run: %+v", run)
+	}
+	q, err := svc.ListQuarantine(ctx, snapID)
+	if err != nil {
+		t.Fatalf("ListQuarantine: %v", err)
+	}
+	if len(q) != 1 || q[0].ReasonCode != ReasonInvalidPage || q[0].PageNo != 2 {
+		t.Fatalf("expected page-level quarantine for page 2, got %+v", q)
+	}
+}
+
+// TestPG_MappingAndProposalDecision covers operator mapping, proposal approval through
+// the pricing boundary (PENDING price record, never published) and rejection.
+func TestPG_MappingAndProposalDecision(t *testing.T) {
+	pool, store, svc := setupImport(t)
+	ctx := context.Background()
+	adminID := seedAdmin(t, pool)
+	variantID := seedVariant(t, pool, "SKU-IMP-1")
+	audit := &recordingAudit{}
+	svc.SetAuditor(audit)
+
+	if _, err := svc.StartImport(ctx, adminID); err != nil {
+		t.Fatalf("StartImport: %v", err)
+	}
+	run, err := svc.ContinueImport(ctx, "snap-mock-00000000000000000001", adminID)
+	if err != nil {
+		t.Fatalf("ContinueImport: %v", err)
+	}
+	_ = run
+
+	items, _, err := svc.ListSourceItems(ctx, 1, 10)
+	if err != nil {
+		t.Fatalf("ListSourceItems: %v", err)
+	}
+	pricedItemID := items[0].ID
+
+	item, err := store.GetSourceItem(ctx, pricedItemID)
+	if err != nil {
+		t.Fatalf("GetSourceItem: %v", err)
+	}
+	if item.MappedVariantID != nil {
+		t.Fatal("import must never map automatically")
+	}
+	if _, err := store.GetSourceItem(ctx, uuid.NewString()); !errors.Is(err, ErrItemNotFound) {
+		t.Fatalf("missing item must map to ErrItemNotFound, got %v", err)
+	}
+
+	props, _, err := svc.ListProposals(ctx, ProposalPending, 1, 10)
+	if err != nil || len(props) != 1 {
+		t.Fatalf("expected one pending proposal, got len=%d err=%v", len(props), err)
+	}
+	proposalID := props[0].ID
+
+	// Approve before mapping → conflict; decision stays PENDING.
+	if _, err := svc.DecideProposal(ctx, proposalID, DecisionApprove, "", adminID); !errors.Is(err, ErrProposalNotMapped) {
+		t.Fatalf("approve without mapping must fail with ErrProposalNotMapped, got %v", err)
+	}
+
+	// Mapping validations.
+	if _, err := svc.SetMapping(ctx, pricedItemID, "not-a-uuid", adminID); !errors.Is(err, ErrInvalidMapping) {
+		t.Fatalf("invalid mapping uuid must fail, got %v", err)
+	}
+	if _, err := svc.SetMapping(ctx, pricedItemID, variantID, ""); !errors.Is(err, ErrActorRequired) {
+		t.Fatalf("mapping without actor must fail, got %v", err)
+	}
+	if _, err := svc.SetMapping(ctx, pricedItemID, uuid.NewString(), adminID); !errors.Is(err, ErrVariantNotFound) {
+		t.Fatalf("unknown variant must fail with ErrVariantNotFound, got %v", err)
+	}
+	mapped, err := svc.SetMapping(ctx, pricedItemID, variantID, adminID)
+	if err != nil {
+		t.Fatalf("SetMapping: %v", err)
+	}
+	if mapped.MappedVariantID == nil || *mapped.MappedVariantID != variantID || mapped.MappedBy == nil || mapped.MappedAt == nil {
+		t.Fatalf("mapping fields wrong: %+v", mapped)
+	}
+	if !audit.has(actionItemMapped) {
+		t.Fatal("mapping must be audited")
+	}
+
+	// Invalid decision.
+	if _, err := svc.DecideProposal(ctx, proposalID, "maybe", "", adminID); !errors.Is(err, ErrInvalidDecision) {
+		t.Fatalf("invalid decision must fail, got %v", err)
+	}
+	if _, err := svc.DecideProposal(ctx, proposalID, DecisionApprove, "", ""); !errors.Is(err, ErrActorRequired) {
+		t.Fatalf("decision without actor must fail, got %v", err)
+	}
+
+	// No cost record → proposal stays PENDING.
+	noCost := &fakePriceRecorder{pool: pool, hasCost: false}
+	svc.SetPriceRecorder(noCost)
+	if _, err := svc.DecideProposal(ctx, proposalID, DecisionApprove, "", adminID); !errors.Is(err, ErrNoValidCost) {
+		t.Fatalf("approve without cost must fail with ErrNoValidCost, got %v", err)
+	}
+	if still, _ := store.GetProposal(ctx, proposalID); still.Status != ProposalPending {
+		t.Fatalf("proposal must remain PENDING, got %s", still.Status)
+	}
+
+	// With a cost record: approval creates a PENDING price record (approved_by NULL).
+	withCost := &fakePriceRecorder{pool: pool, hasCost: true}
+	svc.SetPriceRecorder(withCost)
+	approved, err := svc.DecideProposal(ctx, proposalID, DecisionApprove, "تأیید اپراتور", adminID)
+	if err != nil {
+		t.Fatalf("DecideProposal approve: %v", err)
+	}
+	if approved.Status != ProposalApproved || approved.PriceRecordID == nil || approved.VariantID == nil ||
+		*approved.VariantID != variantID || approved.DecidedBy == nil || *approved.DecidedBy != adminID ||
+		approved.DecidedAt == nil || approved.DecisionNote == nil {
+		t.Fatalf("approved proposal fields wrong: %+v", approved)
+	}
+	var approvedBy *string
+	var sellingPrice int64
+	var recVariant string
+	if err := pool.QueryRow(ctx,
+		`SELECT approved_by::text, selling_price, variant_id::text FROM product_price_records WHERE id = $1::uuid`,
+		*approved.PriceRecordID).Scan(&approvedBy, &sellingPrice, &recVariant); err != nil {
+		t.Fatalf("read price record: %v", err)
+	}
+	if approvedBy != nil {
+		t.Fatal("import approval must not pre-approve the price record (pricing approval gate)")
+	}
+	if sellingPrice != 125000 || recVariant != variantID {
+		t.Fatalf("price record wrong: price=%d variant=%s", sellingPrice, recVariant)
+	}
+	if !audit.has(actionProposalDecided) {
+		t.Fatal("proposal decision must be audited")
+	}
+
+	// Second decision is rejected.
+	if _, err := svc.DecideProposal(ctx, proposalID, DecisionReject, "", adminID); !errors.Is(err, ErrProposalDecided) {
+		t.Fatalf("second decision must be ErrProposalDecided, got %v", err)
+	}
+	if _, err := store.GetProposal(ctx, uuid.NewString()); !errors.Is(err, ErrProposalNotFound) {
+		t.Fatalf("missing proposal must map to ErrProposalNotFound, got %v", err)
+	}
+	approvedList, total, err := svc.ListProposals(ctx, ProposalApproved, 1, 10)
+	if err != nil || total != 1 || len(approvedList) != 1 {
+		t.Fatalf("approved list wrong: total=%d err=%v", total, err)
+	}
+
+	// Rejection path on a fresh snapshot.
+	snap2 := "snap-reject-00000000000000000001"
+	page2 := testPage(snap2, 10, []PartnerItem{paidItem("p-rej")}, false, nil)
+	svc2 := NewService(store, &scriptedPartner{createPage: page2})
+	svc2.SetAuditor(audit)
+	svc2.SetPriceRecorder(withCost)
+	if _, err := svc2.StartImport(ctx, adminID); err != nil {
+		t.Fatalf("StartImport snapshot 2: %v", err)
+	}
+	props2, _, err := svc2.ListProposals(ctx, ProposalPending, 1, 10)
+	if err != nil || len(props2) != 1 {
+		t.Fatalf("expected one pending proposal in snapshot 2, got %d (%v)", len(props2), err)
+	}
+	rejected, err := svc2.DecideProposal(ctx, props2[0].ID, DecisionReject, "قیمت نامناسب", adminID)
+	if err != nil {
+		t.Fatalf("reject proposal: %v", err)
+	}
+	if rejected.Status != ProposalRejected || rejected.PriceRecordID != nil || rejected.DecisionNote == nil {
+		t.Fatalf("rejected proposal fields wrong: %+v", rejected)
+	}
+	var priceCount int
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM product_price_records`).Scan(&priceCount); err != nil {
+		t.Fatalf("count price records: %v", err)
+	}
+	if priceCount != 1 {
+		t.Fatalf("rejection must not create a price record, got %d", priceCount)
+	}
+}
+
+// TestPG_AdminHandlers exercises the HTTP surface (status codes and JSON envelopes)
+// through a mux so PathValue parameters are resolved like in production.
+func TestPG_AdminHandlers(t *testing.T) {
+	pool, _, svc := setupImport(t)
+	ctx := context.Background()
+	adminID := seedAdmin(t, pool)
+	variantID := seedVariant(t, pool, "SKU-HTTP-1")
+	svc.SetAuditor(&recordingAudit{})
+	withCost := &fakePriceRecorder{pool: pool, hasCost: true}
+	svc.SetPriceRecorder(withCost)
+
+	withActor := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			next(w, r.WithContext(shared.WithActorID(r.Context(), adminID)))
+		}
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v1/admin/partner-catalog/imports", withActor(StartImportHandler(svc)))
+	mux.HandleFunc("POST /api/v1/admin/partner-catalog/imports/{snapshotId}/continue", withActor(ContinueImportHandler(svc)))
+	mux.HandleFunc("GET /api/v1/admin/partner-catalog/imports/{snapshotId}", withActor(GetImportHandler(svc)))
+	mux.HandleFunc("GET /api/v1/admin/partner-catalog/imports/{snapshotId}/quarantine", withActor(ListQuarantineHandler(svc)))
+	mux.HandleFunc("GET /api/v1/admin/partner-catalog/source-items", withActor(ListSourceItemsHandler(svc)))
+	mux.HandleFunc("PATCH /api/v1/admin/partner-catalog/source-items/{id}/mapping", withActor(SetMappingHandler(svc)))
+	mux.HandleFunc("GET /api/v1/admin/partner-catalog/proposals", withActor(ListProposalsHandler(svc)))
+	mux.HandleFunc("POST /api/v1/admin/partner-catalog/proposals/{id}/decision", withActor(DecideProposalHandler(svc)))
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	do := func(method, path, body string) (*http.Response, map[string]any) {
+		t.Helper()
+		var rdr *bytes.Reader
+		if body != "" {
+			rdr = bytes.NewReader([]byte(body))
+		} else {
+			rdr = bytes.NewReader(nil)
+		}
+		req, _ := http.NewRequestWithContext(ctx, method, srv.URL+path, rdr)
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		defer resp.Body.Close()
+		var m map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&m)
+		return resp, m
+	}
+
+	resp, body := do(http.MethodPost, "/api/v1/admin/partner-catalog/imports", "")
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST imports: expected 201, got %d (%v)", resp.StatusCode, body)
+	}
+	data := body["data"].(map[string]any)
+	snapID := data["snapshot_id"].(string)
+
+	resp, _ = do(http.MethodGet, "/api/v1/admin/partner-catalog/imports/"+snapID, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET import: %d", resp.StatusCode)
+	}
+	resp, _ = do(http.MethodGet, "/api/v1/admin/partner-catalog/imports/snap-missing-00000000000001", "")
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET unknown import: expected 404, got %d", resp.StatusCode)
+	}
+
+	resp, body = do(http.MethodPost, "/api/v1/admin/partner-catalog/imports/"+snapID+"/continue", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST continue: expected 200, got %d (%v)", resp.StatusCode, body)
+	}
+	run := body["data"].(map[string]any)
+	if run["state"] != StateCompleted {
+		t.Fatalf("expected COMPLETED after continue, got %v", run["state"])
+	}
+	resp, body = do(http.MethodPost, "/api/v1/admin/partner-catalog/imports/"+snapID+"/continue", "")
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("continue after completion: expected 409, got %d (%v)", resp.StatusCode, body)
+	}
+
+	resp, body = do(http.MethodGet, "/api/v1/admin/partner-catalog/imports/"+snapID+"/quarantine", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET quarantine: %d", resp.StatusCode)
+	}
+	if rows, ok := body["data"].([]any); !ok || len(rows) != 0 {
+		t.Fatalf("expected empty quarantine array, got %v", body["data"])
+	}
+
+	resp, body = do(http.MethodGet, "/api/v1/admin/partner-catalog/source-items?page=1&page_size=2", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET source-items: %d", resp.StatusCode)
+	}
+	items := body["data"].([]any)
+	meta := body["meta"].(map[string]any)
+	if len(items) != 2 || meta["total"].(float64) != 3 {
+		t.Fatalf("source-items paging wrong: len=%d meta=%v", len(items), meta)
+	}
+	first := items[0].(map[string]any)
+	itemID := first["id"].(string)
+
+	resp, _ = do(http.MethodPatch, "/api/v1/admin/partner-catalog/source-items/"+itemID+"/mapping", `{"variant_id":"not-a-uuid"}`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("PATCH bad mapping uuid: expected 400, got %d", resp.StatusCode)
+	}
+	resp, _ = do(http.MethodPatch, "/api/v1/admin/partner-catalog/source-items/"+itemID+"/mapping",
+		fmt.Sprintf(`{"variant_id":"%s"}`, uuid.NewString()))
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("PATCH unknown variant: expected 404, got %d", resp.StatusCode)
+	}
+	resp, body = do(http.MethodPatch, "/api/v1/admin/partner-catalog/source-items/"+itemID+"/mapping",
+		fmt.Sprintf(`{"variant_id":"%s"}`, variantID))
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PATCH mapping: expected 200, got %d (%v)", resp.StatusCode, body)
+	}
+
+	resp, body = do(http.MethodGet, "/api/v1/admin/partner-catalog/proposals?status=PENDING", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET proposals: %d", resp.StatusCode)
+	}
+	props := body["data"].([]any)
+	if len(props) != 1 {
+		t.Fatalf("expected 1 pending proposal, got %d", len(props))
+	}
+	propID := props[0].(map[string]any)["id"].(string)
+	resp, _ = do(http.MethodGet, "/api/v1/admin/partner-catalog/proposals?status=NOPE", "")
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("GET proposals bad status: expected 400, got %d", resp.StatusCode)
+	}
+
+	resp, _ = do(http.MethodPost, "/api/v1/admin/partner-catalog/proposals/"+propID+"/decision", `{"decision":"later"}`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("POST decision invalid: expected 400, got %d", resp.StatusCode)
+	}
+	resp, body = do(http.MethodPost, "/api/v1/admin/partner-catalog/proposals/"+propID+"/decision",
+		`{"decision":"approve","note":"ok"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST decision approve: expected 200, got %d (%v)", resp.StatusCode, body)
+	}
+	decided := body["data"].(map[string]any)
+	if decided["status"] != ProposalApproved {
+		t.Fatalf("expected APPROVED proposal, got %v", decided["status"])
+	}
+	resp, _ = do(http.MethodPost, "/api/v1/admin/partner-catalog/proposals/"+propID+"/decision", `{"decision":"reject"}`)
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("second decision: expected 409, got %d", resp.StatusCode)
+	}
+
+	_ = time.Now
+}

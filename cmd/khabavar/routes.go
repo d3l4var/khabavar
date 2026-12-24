@@ -17,6 +17,7 @@ import (
 	"github.com/khabavar/khabavar/internal/modules/audit"
 	"github.com/khabavar/khabavar/internal/modules/authorization"
 	"github.com/khabavar/khabavar/internal/modules/catalog"
+	"github.com/khabavar/khabavar/internal/modules/catalogimport"
 	"github.com/khabavar/khabavar/internal/modules/commerce"
 	"github.com/khabavar/khabavar/internal/modules/content"
 	"github.com/khabavar/khabavar/internal/modules/ecosystem"
@@ -151,6 +152,16 @@ var adminPermissions = map[string]string{
 	"POST /api/v1/admin/articles/{id}/products":  "content.relation.manage",
 	"POST /api/v1/admin/articles/{id}/relations": "content.relation.manage",
 	"POST /api/v1/admin/orders/{id}/cancel":      "order.manage",
+
+	// ── partner catalog import (WA-03, Keyavar KEY-INT-I1 / ADR-ARCH-013) ──
+	"POST /api/v1/admin/partner-catalog/imports":                        "catalog.product.edit",
+	"POST /api/v1/admin/partner-catalog/imports/{snapshotId}/continue":  "catalog.product.edit",
+	"GET /api/v1/admin/partner-catalog/imports/{snapshotId}":            "catalog.product.view",
+	"GET /api/v1/admin/partner-catalog/imports/{snapshotId}/quarantine": "catalog.product.view",
+	"GET /api/v1/admin/partner-catalog/source-items":                    "catalog.product.view",
+	"PATCH /api/v1/admin/partner-catalog/source-items/{id}/mapping":     "catalog.product.edit",
+	"GET /api/v1/admin/partner-catalog/proposals":                       "catalog.product.view",
+	"POST /api/v1/admin/partner-catalog/proposals/{id}/decision":        "pricing.price.approve",
 }
 
 // seedPermissionCodes is the 24-permission catalogue from 001_seed_baseline.sql
@@ -294,6 +305,7 @@ func withActor(next http.Handler) http.Handler {
 // route table is checked for ServeMux pattern conflicts before a deploy does it.
 type services struct {
 	catalog         *catalog.Service
+	catalogImport   *catalogimport.Service
 	pricing         *pricing.Service
 	commerce        *commerce.Service
 	suppliers       *suppliers.Service
@@ -527,6 +539,16 @@ func mountRoutes(api *apiMux, s services) {
 	// ── ecosystem (P7) ──
 	api.public("GET /api/v1/search", ecosystem.SearchHandler(s.ecosystem))
 	api.public("GET /api/v1/navigation", ecosystem.NavigationHandler())
+
+	// ── partner catalog import (WA-03) ──
+	api.admin("POST /api/v1/admin/partner-catalog/imports", catalogimport.StartImportHandler(s.catalogImport))
+	api.admin("POST /api/v1/admin/partner-catalog/imports/{snapshotId}/continue", catalogimport.ContinueImportHandler(s.catalogImport))
+	api.admin("GET /api/v1/admin/partner-catalog/imports/{snapshotId}", catalogimport.GetImportHandler(s.catalogImport))
+	api.admin("GET /api/v1/admin/partner-catalog/imports/{snapshotId}/quarantine", catalogimport.ListQuarantineHandler(s.catalogImport))
+	api.admin("GET /api/v1/admin/partner-catalog/source-items", catalogimport.ListSourceItemsHandler(s.catalogImport))
+	api.admin("PATCH /api/v1/admin/partner-catalog/source-items/{id}/mapping", catalogimport.SetMappingHandler(s.catalogImport))
+	api.admin("GET /api/v1/admin/partner-catalog/proposals", catalogimport.ListProposalsHandler(s.catalogImport))
+	api.admin("POST /api/v1/admin/partner-catalog/proposals/{id}/decision", catalogimport.DecideProposalHandler(s.catalogImport))
 
 	// ── discoverability (P8) ──
 	// The storefront is a single-page app; these three files are how a crawler learns the
