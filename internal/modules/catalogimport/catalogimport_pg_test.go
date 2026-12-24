@@ -648,7 +648,7 @@ func TestPG_AdminHandlers(t *testing.T) {
 	data := body["data"].(map[string]any)
 	snapID := data["snapshot_id"].(string)
 
-	resp, body = do(http.MethodGet, "/api/v1/admin/partner-catalog/imports/"+snapID, "")
+	resp, _ = do(http.MethodGet, "/api/v1/admin/partner-catalog/imports/"+snapID, "")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET import: %d", resp.StatusCode)
 	}

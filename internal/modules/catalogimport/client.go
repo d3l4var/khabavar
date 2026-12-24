@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -199,6 +198,3 @@ func (m *MockPartner) GetPage(_ context.Context, snapshotID, cursor string) (*Pa
 
 var _ PartnerSource = (*HTTPPartner)(nil)
 var _ PartnerSource = (*MockPartner)(nil)
-
-// errorsIs is a tiny helper kept for readability in tests.
-func errorsIs(err, target error) bool { return errors.Is(err, target) }
