@@ -13,6 +13,22 @@ import (
 // Handlers expose the partner-catalog admin surface (all behind apiMux.admin with
 // permission checks; see cmd/khabavar/routes.go adminPermissions).
 
+// maxAdminBodyBytes bounds JSON bodies on the catalog-import admin mutations
+// (KEY-SEC-001 §7.3 oversized-payload input; they only carry a UUID and a short note).
+const maxAdminBodyBytes = 16 << 10
+
+func decodeAdminBody(w http.ResponseWriter, r *http.Request, dst any) (int, string) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxAdminBodyBytes)
+	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			return http.StatusRequestEntityTooLarge, "payload too large"
+		}
+		return http.StatusBadRequest, "invalid JSON body"
+	}
+	return 0, ""
+}
+
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
@@ -160,8 +176,12 @@ func SetMappingHandler(svc *Service) http.HandlerFunc {
 		var body struct {
 			VariantID string `json:"variant_id"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			writeErr(w, r, http.StatusBadRequest, "invalid_body", "invalid JSON body")
+		if status, msg := decodeAdminBody(w, r, &body); status != 0 {
+			code := "invalid_body"
+			if status == http.StatusRequestEntityTooLarge {
+				code = "payload_too_large"
+			}
+			writeErr(w, r, status, code, msg)
 			return
 		}
 		item, err := svc.SetMapping(r.Context(), r.PathValue("id"), body.VariantID, shared.ActorID(r.Context()))
@@ -197,8 +217,12 @@ func DecideProposalHandler(svc *Service) http.HandlerFunc {
 			Decision string `json:"decision"`
 			Note     string `json:"note"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			writeErr(w, r, http.StatusBadRequest, "invalid_body", "invalid JSON body")
+		if status, msg := decodeAdminBody(w, r, &body); status != 0 {
+			code := "invalid_body"
+			if status == http.StatusRequestEntityTooLarge {
+				code = "payload_too_large"
+			}
+			writeErr(w, r, status, code, msg)
 			return
 		}
 		proposal, err := svc.DecideProposal(r.Context(), r.PathValue("id"), body.Decision, body.Note, shared.ActorID(r.Context()))

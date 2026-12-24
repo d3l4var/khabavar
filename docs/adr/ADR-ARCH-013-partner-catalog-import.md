@@ -51,7 +51,9 @@
   (`approval_claimed_at`، قابل تصاحب پس از ۵ دقیقه)، سپس ساخت `price record` در
   وضعیت PENDING و در پایان ثبت تصمیم با پاک‌کردن claim. دو تأیید هم‌زمان هرگز دو
   `price record` نمی‌سازند؛ رد کردن نیز تا وقتی claim فعال است `409
-  proposal_in_progress` می‌گیرد.
+  proposal_in_progress` می‌گیرد. ریسک شناخته‌شده: کرش دقیقاً بین ساخت `price
+  record` و ثبت تصمیم، یک رکورد PENDING بی‌ارتباط باقی می‌گذارد (منتشر نمی‌شود؛ در
+  فهرست PENDING pricing قابل رد است) چون مرز pricing تراکنش مشترک ندارد.
 - همبستگی (NFR-14): میان‌افزار `log.TraceHeaders` برای هر درخواست `X-Trace-Id`
   می‌سازد/حفظ می‌کند و در context می‌گذارد؛ پاسخ‌های خطای ماژول و ردیف‌های ممیزی
   `partner.import.*` همین `trace_id` را حمل می‌کنند (بدون هیچ payload حساس).

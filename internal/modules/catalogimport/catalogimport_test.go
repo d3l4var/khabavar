@@ -494,3 +494,32 @@ func TestPartnerPageIgnoresUnknownFields(t *testing.T) {
 		t.Fatalf("unknown enum must be quarantined, got %q", reason)
 	}
 }
+
+// TestAdminMutationsRejectOversizedBody: KEY-SEC-001 §7.3 — oversized JSON bodies on
+// the admin mutations are rejected with 413 before touching the service (nil service is
+// safe to pass because decoding fails first).
+func TestAdminMutationsRejectOversizedBody(t *testing.T) {
+	var svc *Service
+	huge := `{"variant_id":"` + strings.Repeat("a", maxAdminBodyBytes+100) + `"}`
+	for name, h := range map[string]http.HandlerFunc{
+		"mapping":  SetMappingHandler(svc),
+		"decision": DecideProposalHandler(svc),
+	} {
+		req := httptest.NewRequest(http.MethodPatch, "/x", strings.NewReader(huge))
+		rec := httptest.NewRecorder()
+		h(rec, req)
+		if rec.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("%s: expected 413 for oversized body, got %d: %s", name, rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), `"code":"payload_too_large"`) {
+			t.Fatalf("%s: expected payload_too_large code, got %s", name, rec.Body.String())
+		}
+		// malformed small body still maps to 400 invalid_body
+		req = httptest.NewRequest(http.MethodPatch, "/x", strings.NewReader("{bad"))
+		rec = httptest.NewRecorder()
+		h(rec, req)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"code":"invalid_body"`) {
+			t.Fatalf("%s: malformed body must be 400 invalid_body, got %d %s", name, rec.Code, rec.Body.String())
+		}
+	}
+}
