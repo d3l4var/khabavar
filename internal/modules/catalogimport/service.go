@@ -166,8 +166,12 @@ func (s *Service) StartImport(ctx context.Context, actorID string) (*Run, error)
 	if err != nil {
 		return nil, err
 	}
-	_ = s.audit(ctx, actorID, actionImportStarted, "catalog_import_run", run.SnapshotID, nil,
-		map[string]any{"state": run.State, "items_imported": run.ItemsImported, "pages_committed": run.PagesCommitted})
+	// audit_logs.entity_id is UUID; a snapshot id is text, so the run is identified by
+	// entity_id NULL + snapshot_id inside new_values (never silent: audit errors surface).
+	if err := s.audit(ctx, actorID, actionImportStarted, "catalog_import_run", "", nil,
+		map[string]any{"snapshot_id": run.SnapshotID, "state": run.State, "items_imported": run.ItemsImported, "pages_committed": run.PagesCommitted}); err != nil {
+		return nil, err
+	}
 	return run, nil
 }
 
@@ -198,8 +202,10 @@ func (s *Service) ContinueImport(ctx context.Context, snapshotID, actorID string
 			if _, merr := s.store.MarkRunFailed(ctx, snapshotID, "snapshot_expired"); merr != nil {
 				return nil, merr
 			}
-			_ = s.audit(ctx, actorID, actionImportFailed, "catalog_import_run", snapshotID, nil,
-				map[string]any{"error_code": "snapshot_expired", "page_no": nextPageNo})
+			if aerr := s.audit(ctx, actorID, actionImportFailed, "catalog_import_run", "", nil,
+				map[string]any{"snapshot_id": snapshotID, "error_code": "snapshot_expired", "page_no": nextPageNo}); aerr != nil {
+				return nil, aerr
+			}
 			return nil, ErrSnapshotExpired
 		}
 		return nil, err
@@ -291,11 +297,13 @@ func (s *Service) applyPage(ctx context.Context, run *Run, page *PartnerPage, pa
 	if err != nil {
 		return nil, err
 	}
-	_ = s.audit(ctx, actorID, actionPageCommitted, "catalog_import_run", run.SnapshotID, nil,
+	if err := s.audit(ctx, actorID, actionPageCommitted, "catalog_import_run", "", nil,
 		map[string]any{
-			"page_no": pageNo, "state": updated.State, "items_imported": len(valid),
-			"items_quarantined": len(quarantines), "items_tombstoned": tombstoned,
-		})
+			"snapshot_id": run.SnapshotID, "page_no": pageNo, "state": updated.State,
+			"items_imported": len(valid), "items_quarantined": len(quarantines), "items_tombstoned": tombstoned,
+		}); err != nil {
+		return nil, err
+	}
 	return updated, nil
 }
 
@@ -331,8 +339,10 @@ func (s *Service) SetMapping(ctx context.Context, itemID, variantID, actorID str
 	if err != nil {
 		return nil, err
 	}
-	_ = s.audit(ctx, actorID, actionItemMapped, "catalog_source_item", item.ID, nil,
-		map[string]any{"mapped_variant_id": variantID})
+	if err := s.audit(ctx, actorID, actionItemMapped, "catalog_source_item", item.ID, nil,
+		map[string]any{"mapped_variant_id": variantID}); err != nil {
+		return nil, err
+	}
 	return item, nil
 }
 
@@ -369,8 +379,10 @@ func (s *Service) DecideProposal(ctx context.Context, proposalID, decision, note
 		if err != nil {
 			return nil, err
 		}
-		_ = s.audit(ctx, actorID, actionProposalDecided, "catalog_price_proposal", proposalID,
-			map[string]any{"status": ProposalPending}, map[string]any{"status": ProposalRejected})
+		if err := s.audit(ctx, actorID, actionProposalDecided, "catalog_price_proposal", proposalID,
+			map[string]any{"status": ProposalPending}, map[string]any{"status": ProposalRejected}); err != nil {
+			return nil, err
+		}
 		return updated, nil
 
 	case DecisionApprove:
@@ -406,12 +418,14 @@ func (s *Service) DecideProposal(ctx context.Context, proposalID, decision, note
 		if err != nil {
 			return nil, err
 		}
-		_ = s.audit(ctx, actorID, actionProposalDecided, "catalog_price_proposal", proposalID,
+		if err := s.audit(ctx, actorID, actionProposalDecided, "catalog_price_proposal", proposalID,
 			map[string]any{"status": ProposalPending},
 			map[string]any{
 				"status": ProposalApproved, "price_record_id": res.PriceRecordID,
 				"variant_id": *item.MappedVariantID, "warnings": res.Warnings,
-			})
+			}); err != nil {
+			return nil, err
+		}
 		return updated, nil
 
 	default:
