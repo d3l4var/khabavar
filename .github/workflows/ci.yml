@@ -410,9 +410,12 @@ jobs:
           set -euo pipefail
           # The workflow itself carries a CI-only signing key and a localhost DSN; neither is a
           # secret. The check is about values that would work in production.
+          # Comment lines (examples, usage notes) are not secret values; only a real
+          # assignment line matters for this gate.
           if git grep -nE '(KH_TOKEN_SIGNING_KEY|KH_DB_URL)\s*=\s*[^C][^H]' -- \
                ':!*.md' ':!*.env.example' ':!.github/workflows/' ':!seed/002_ci_fixtures.sql' \
-               ':!scripts/dev-serve.sh' ':!deploy/scripts/'; then
+               ':!scripts/dev-serve.sh' ':!deploy/scripts/' \
+             | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#'; then
             echo "a real secret value looks committed"; exit 1
           fi
       - name: npm audit (web workspace)

@@ -38,6 +38,8 @@ servers:
 tags:
   - name: admin-catalog
     description: کاتالوگ در پنل
+  - name: admin-identity
+    description: هویت و مجوزهای کاربر جاری در پنل (KH-IAM-MATRIX-001)
   - name: admin-suppliers
     description: تأمین‌کنندگان در پنل
   - name: content
