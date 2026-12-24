@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/khabavar/khabavar/internal/modules/audit"
 	"github.com/khabavar/khabavar/internal/modules/shared"
 	"github.com/khabavar/khabavar/internal/platform/testpg"
 	"github.com/khabavar/khabavar/migrations"
@@ -738,4 +739,52 @@ func TestPG_AdminHandlers(t *testing.T) {
 	}
 
 	_ = time.Now
+}
+
+// TestPG_ImportAuditRowsPersist uses the real audit recorder: run-level audits must
+// actually land (entity_id NULL because audit_logs.entity_id is UUID and snapshot ids
+// are text; snapshot_id is carried in new_values). Regression for the WA-05 E2E finding
+// where run-level audit inserts were silently dropped.
+func TestPG_ImportAuditRowsPersist(t *testing.T) {
+	pool, _, svc := setupImport(t)
+	ctx := context.Background()
+	adminID := seedAdmin(t, pool)
+
+	svc.SetAuditor(audit.NewRecorder(pool))
+	run, err := svc.StartImport(ctx, adminID)
+	if err != nil {
+		t.Fatalf("StartImport: %v", err)
+	}
+	snapID := run.SnapshotID
+	if _, err := svc.ContinueImport(ctx, snapID, adminID); err != nil {
+		t.Fatalf("ContinueImport: %v", err)
+	}
+
+	rows, err := pool.Query(ctx,
+		`SELECT action, coalesce(entity_id::text, ''), coalesce(new_values->>'snapshot_id', '')
+		   FROM audit_logs WHERE action LIKE 'partner.import.%' ORDER BY created_at, id`)
+	if err != nil {
+		t.Fatalf("query audit_logs: %v", err)
+	}
+	defer rows.Close()
+	counts := map[string]int{}
+	for rows.Next() {
+		var action, entityID, snap string
+		if err := rows.Scan(&action, &entityID, &snap); err != nil {
+			t.Fatalf("scan audit row: %v", err)
+		}
+		counts[action]++
+		if entityID != "" {
+			t.Fatalf("run-level audit %s must have NULL entity_id, got %q", action, entityID)
+		}
+		if snap != snapID {
+			t.Fatalf("run-level audit %s must carry snapshot_id in new_values, got %q", action, snap)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate audit rows: %v", err)
+	}
+	if counts[actionImportStarted] != 1 || counts[actionPageCommitted] != 2 {
+		t.Fatalf("expected 1 started + 2 page_committed audit rows, got %v", counts)
+	}
 }
