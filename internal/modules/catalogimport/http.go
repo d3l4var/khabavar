@@ -60,6 +60,8 @@ func writeImportErr(w http.ResponseWriter, r *http.Request, err error) {
 		writeErr(w, r, http.StatusConflict, "snapshot_expired", "partner snapshot expired; start a new import")
 	case errors.Is(err, ErrProposalDecided):
 		writeErr(w, r, http.StatusConflict, "proposal_decided", "price proposal already decided")
+	case errors.Is(err, ErrProposalInProgress):
+		writeErr(w, r, http.StatusConflict, "proposal_in_progress", "price proposal is being decided by another request")
 	case errors.Is(err, ErrProposalNotMapped):
 		writeErr(w, r, http.StatusConflict, "proposal_not_mapped", "source item is not mapped to a variant")
 	case errors.Is(err, ErrNoValidCost):

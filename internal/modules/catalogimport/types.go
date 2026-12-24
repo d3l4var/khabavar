@@ -152,7 +152,10 @@ type Proposal struct {
 	DecidedBy          *string    `json:"decided_by,omitempty"`
 	DecidedAt          *time.Time `json:"decided_at,omitempty"`
 	DecisionNote       *string    `json:"decision_note,omitempty"`
-	CreatedAt          time.Time  `json:"created_at"`
+	// ApprovalClaimedAt is set while an approval is creating its price record;
+	// stale claims older than 5 minutes may be taken over.
+	ApprovalClaimedAt *time.Time `json:"approval_claimed_at,omitempty"`
+	CreatedAt         time.Time  `json:"created_at"`
 }
 
 // QuarantineRow is one operator-visible quarantine record.

@@ -1295,3 +1295,161 @@ func TestPG_UnpricedOrTombstoneDropsPendingProposal(t *testing.T) {
 		t.Fatalf("s4: tombstone must not keep a pending proposal, got %+v", rows)
 	}
 }
+
+// slowPriceRecorder inserts a real product_price_records row after a delay so two
+// concurrent approvals overlap inside the pricing boundary call.
+type slowPriceRecorder struct {
+	pool  *pgxpool.Pool
+	delay time.Duration
+	mu    sync.Mutex
+	calls int
+}
+
+func (s *slowPriceRecorder) CreatePendingPrice(ctx context.Context, p PendingPrice) (PriceResult, error) {
+	s.mu.Lock()
+	s.calls++
+	s.mu.Unlock()
+	time.Sleep(s.delay)
+	var id string
+	if err := s.pool.QueryRow(ctx,
+		`INSERT INTO product_price_records (variant_id, selling_price, currency, valid_from, valid_until)
+		 VALUES ($1::uuid, $2, $3, $4, $5) RETURNING id::text`,
+		p.VariantID, p.SellingPrice, p.Currency, p.ValidFrom, p.ValidUntil).Scan(&id); err != nil {
+		return PriceResult{}, err
+	}
+	return PriceResult{PriceRecordID: id}, nil
+}
+
+// TestPG_ConcurrentApproveCreatesSinglePriceRecord: two simultaneous approvals of the
+// same PENDING proposal must produce exactly one price record and one APPROVED
+// decision; the loser gets ErrProposalDecided or ErrProposalInProgress and creates
+// nothing.
+func TestPG_ConcurrentApproveCreatesSinglePriceRecord(t *testing.T) {
+	pool, store, svc := setupImport(t)
+	ctx := context.Background()
+	adminID := seedAdmin(t, pool)
+	variantID := seedVariant(t, pool, "SKU-CONC-APPROVE-1")
+	svc.SetAuditor(&recordingAudit{})
+	rec := &slowPriceRecorder{pool: pool, delay: 250 * time.Millisecond}
+	svc.SetPriceRecorder(rec)
+
+	svc.source = &scriptedPartner{createPage: testPage("snap-conc-approve-0000000001", 10, []PartnerItem{paidItem("p-conc")}, false, nil)}
+	if _, err := svc.StartImport(ctx, adminID); err != nil {
+		t.Fatalf("StartImport: %v", err)
+	}
+	items, _, err := svc.ListSourceItems(ctx, 1, 10)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("ListSourceItems: %v (%d)", err, len(items))
+	}
+	if _, err := svc.SetMapping(ctx, items[0].ID, variantID, adminID); err != nil {
+		t.Fatalf("SetMapping: %v", err)
+	}
+	props, _, err := svc.ListProposals(ctx, ProposalPending, 1, 10)
+	if err != nil || len(props) != 1 {
+		t.Fatalf("expected one pending proposal, got %d (%v)", len(props), err)
+	}
+	propID := props[0].ID
+
+	results := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			_, err := svc.DecideProposal(ctx, propID, DecisionApprove, "تأیید هم‌زمان", adminID)
+			results <- err
+		}()
+	}
+	okCount, conflictCount := 0, 0
+	for i := 0; i < 2; i++ {
+		err := <-results
+		switch {
+		case err == nil:
+			okCount++
+		case errors.Is(err, ErrProposalDecided) || errors.Is(err, ErrProposalInProgress):
+			conflictCount++
+		default:
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+	if okCount != 1 || conflictCount != 1 {
+		t.Fatalf("expected one success and one conflict, got ok=%d conflict=%d", okCount, conflictCount)
+	}
+	var recordCount int
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM product_price_records WHERE variant_id = $1::uuid`, variantID).Scan(&recordCount); err != nil {
+		t.Fatalf("count price records: %v", err)
+	}
+	if recordCount != 1 {
+		t.Fatalf("concurrent approval must create exactly one price record, got %d (price recorder calls=%d)", recordCount, rec.calls)
+	}
+	final, err := store.GetProposal(ctx, propID)
+	if err != nil || final.Status != ProposalApproved || final.PriceRecordID == nil {
+		t.Fatalf("final proposal wrong: %v %+v", err, final)
+	}
+}
+
+// TestPG_ProposalClaimLifecycle covers the approval claim primitives directly:
+// claiming excludes a second claim and blocks rejection while held; releasing allows
+// a retry; a stale claim (>5 minutes, e.g. after a crash) can be taken over.
+func TestPG_ProposalClaimLifecycle(t *testing.T) {
+	pool, store, svc := setupImport(t)
+	ctx := context.Background()
+	adminID := seedAdmin(t, pool)
+	svc.SetAuditor(&recordingAudit{})
+	svc.source = &scriptedPartner{createPage: testPage("snap-claim-0000000000000001", 10, []PartnerItem{paidItem("p-claim")}, false, nil)}
+	if _, err := svc.StartImport(ctx, adminID); err != nil {
+		t.Fatalf("StartImport: %v", err)
+	}
+	props, _, err := svc.ListProposals(ctx, ProposalPending, 1, 10)
+	if err != nil || len(props) != 1 {
+		t.Fatalf("expected one pending proposal, got %d (%v)", len(props), err)
+	}
+	propID := props[0].ID
+
+	if err := store.ClaimProposal(ctx, propID); err != nil {
+		t.Fatalf("first claim: %v", err)
+	}
+	claimed, err := store.GetProposal(ctx, propID)
+	if err != nil || claimed.ApprovalClaimedAt == nil {
+		t.Fatalf("claim must be visible on the proposal: %v %+v", err, claimed)
+	}
+	if err := store.ClaimProposal(ctx, propID); !errors.Is(err, ErrProposalInProgress) {
+		t.Fatalf("second claim must fail with ErrProposalInProgress, got %v", err)
+	}
+	if _, err := store.DecideProposal(ctx, propID, ProposalRejected, "", "", adminID, "x"); !errors.Is(err, ErrProposalInProgress) {
+		t.Fatalf("rejection while claimed must fail with ErrProposalInProgress, got %v", err)
+	}
+	if err := store.ReleaseProposalClaim(ctx, propID); err != nil {
+		t.Fatalf("release claim: %v", err)
+	}
+	if err := store.ReleaseProposalClaim(ctx, propID); err != nil {
+		t.Fatalf("releasing an unclaimed proposal must be a no-op: %v", err)
+	}
+
+	// stale claim takeover (simulated crash six minutes ago)
+	if err := store.ClaimProposal(ctx, propID); err != nil {
+		t.Fatalf("reclaim: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`UPDATE catalog_price_proposals SET approval_claimed_at = now() - interval '6 minutes' WHERE id = $1::uuid`, propID); err != nil {
+		t.Fatalf("age claim: %v", err)
+	}
+	if err := store.ClaimProposal(ctx, propID); err != nil {
+		t.Fatalf("stale claim must be takeover-able: %v", err)
+	}
+	if err := store.ReleaseProposalClaim(ctx, propID); err != nil {
+		t.Fatalf("release before reject: %v", err)
+	}
+
+	// with no claim held the operator rejection proceeds normally
+	rejected, err := svc.DecideProposal(ctx, propID, DecisionReject, "رد", adminID)
+	if err != nil || rejected.Status != ProposalRejected {
+		t.Fatalf("reject after release: %v %+v", err, rejected)
+	}
+	if err := store.ClaimProposal(ctx, propID); !errors.Is(err, ErrProposalDecided) {
+		t.Fatalf("claiming a decided proposal must fail with ErrProposalDecided, got %v", err)
+	}
+	if err := store.ReleaseProposalClaim(ctx, "00000000-0000-4000-8000-000000000000"); !errors.Is(err, ErrProposalNotFound) {
+		t.Fatalf("releasing an unknown proposal must fail with ErrProposalNotFound, got %v", err)
+	}
+	if err := store.ClaimProposal(ctx, "00000000-0000-4000-8000-000000000000"); !errors.Is(err, ErrProposalNotFound) {
+		t.Fatalf("claiming an unknown proposal must fail with ErrProposalNotFound, got %v", err)
+	}
+}

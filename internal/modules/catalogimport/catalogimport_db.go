@@ -23,6 +23,8 @@ type Store interface {
 	SetMapping(ctx context.Context, itemID, variantID, actorID string) (*SourceItem, error)
 	ListProposals(ctx context.Context, status string, page, pageSize int) ([]Proposal, int, error)
 	GetProposal(ctx context.Context, id string) (*Proposal, error)
+	ClaimProposal(ctx context.Context, id string) error
+	ReleaseProposalClaim(ctx context.Context, id string) error
 	DecideProposal(ctx context.Context, id, status, variantID, priceRecordID, actorID, note string) (*Proposal, error)
 	ListQuarantine(ctx context.Context, snapshotID string) ([]QuarantineRow, error)
 }
@@ -71,13 +73,13 @@ func scanSourceItem(row pgx.Row) (*SourceItem, error) {
 
 const proposalCols = `id::text, source_item_id::text, snapshot_id, variant_id::text,
 	proposed_amount_rial, currency, valid_from, valid_until, status, price_record_id::text,
-	decided_by::text, decided_at, decision_note, created_at`
+	decided_by::text, decided_at, decision_note, approval_claimed_at, created_at`
 
 func scanProposal(row pgx.Row) (*Proposal, error) {
 	var p Proposal
 	if err := row.Scan(&p.ID, &p.SourceItemID, &p.SnapshotID, &p.VariantID, &p.ProposedAmountRial,
 		&p.Currency, &p.ValidFrom, &p.ValidUntil, &p.Status, &p.PriceRecordID, &p.DecidedBy,
-		&p.DecidedAt, &p.DecisionNote, &p.CreatedAt); err != nil {
+		&p.DecidedAt, &p.DecisionNote, &p.ApprovalClaimedAt, &p.CreatedAt); err != nil {
 		return nil, err
 	}
 	return &p, nil
@@ -416,8 +418,53 @@ func (s *DBStore) GetProposal(ctx context.Context, id string) (*Proposal, error)
 	return p, nil
 }
 
-// DecideProposal moves a PENDING proposal to APPROVED or REJECTED. Only a PENDING row
-// can transition; a concurrent decision surfaces as ErrProposalDecided.
+// ClaimProposal atomically claims a PENDING proposal for approval so two concurrent
+// approvals cannot both create a price record (FR-A-16). A claim older than five
+// minutes may be taken over so a crash mid-approval does not lock the proposal.
+func (s *DBStore) ClaimProposal(ctx context.Context, id string) error {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE catalog_price_proposals
+		    SET approval_claimed_at = now()
+		  WHERE id = $1::uuid AND status = 'PENDING'
+		    AND (approval_claimed_at IS NULL OR approval_claimed_at < now() - interval '5 minutes')`, id)
+	if err != nil {
+		return fmt.Errorf("claim proposal: %w", err)
+	}
+	if tag.RowsAffected() == 1 {
+		return nil
+	}
+	p, err := s.GetProposal(ctx, id)
+	if err != nil {
+		return err
+	}
+	if p.Status != ProposalPending {
+		return ErrProposalDecided
+	}
+	return ErrProposalInProgress
+}
+
+// ReleaseProposalClaim clears an unused claim (price-record creation failed) so the
+// operator can retry immediately.
+func (s *DBStore) ReleaseProposalClaim(ctx context.Context, id string) error {
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE catalog_price_proposals
+		    SET approval_claimed_at = NULL
+		  WHERE id = $1::uuid AND status = 'PENDING' AND approval_claimed_at IS NOT NULL`, id)
+	if err != nil {
+		return fmt.Errorf("release proposal claim: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		if _, err := s.GetProposal(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DecideProposal moves a PENDING proposal to APPROVED or REJECTED. APPROVED requires
+// a prior claim by this request (cleared on transition); REJECTED requires that no
+// other request is currently claiming the proposal. Concurrent decisions surface as
+// ErrProposalDecided / ErrProposalInProgress.
 func (s *DBStore) DecideProposal(ctx context.Context, id, status, variantID, priceRecordID, actorID, note string) (*Proposal, error) {
 	p, err := scanProposal(s.pool.QueryRow(ctx,
 		`UPDATE catalog_price_proposals
@@ -426,10 +473,16 @@ func (s *DBStore) DecideProposal(ctx context.Context, id, status, variantID, pri
 		        price_record_id = NULLIF($4, '')::uuid,
 		        decided_by = $5::uuid,
 		        decided_at = now(),
-		        decision_note = NULLIF($6, '')
+		        decision_note = NULLIF($6, ''),
+		        approval_claimed_at = NULL
 		  WHERE id = $1::uuid AND status = 'PENDING'
+		    AND (($2 = 'APPROVED' AND approval_claimed_at IS NOT NULL)
+		         OR ($2 = 'REJECTED' AND approval_claimed_at IS NULL))
 		 RETURNING `+proposalCols, id, status, variantID, priceRecordID, actorID, note))
 	if errors.Is(err, pgx.ErrNoRows) {
+		if cur, gerr := s.GetProposal(ctx, id); gerr == nil && cur.Status == ProposalPending {
+			return nil, ErrProposalInProgress
+		}
 		return nil, ErrProposalDecided
 	}
 	if err != nil {
