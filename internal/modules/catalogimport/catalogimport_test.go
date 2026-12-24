@@ -1,8 +1,10 @@
 package catalogimport
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -238,5 +240,51 @@ func TestMockPartnerProducesValidPages(t *testing.T) {
 	}
 	if _, err := mock.GetPage(ctx, page1.SnapshotID, "wrong-cursor"); !errors.Is(err, ErrPartnerNotFound) {
 		t.Fatalf("mock unknown cursor must map to ErrPartnerNotFound, got %v", err)
+	}
+}
+
+// TestPartnerClientErrorsNeverLeakTokenOrCursor: KEY-SEC-001 §7.2 log/error capture
+// evidence — the partner bearer token and the paging cursor must never appear in
+// returned error text or in emitted slog output.
+func TestPartnerClientErrorsNeverLeakTokenOrCursor(t *testing.T) {
+	const sentinelToken = "pcred_SENTINEL_TOKEN_0000000000000000000000000000000000000000"
+	const sentinelCursor = "SENTINEL-CURSOR-0000000000000000000000000000000000000000000000000000"
+
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	defer slog.SetDefault(old)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"code":"boom"}`))
+	}))
+	defer server.Close()
+
+	client := NewHTTPPartner(server.URL, sentinelToken, server.Client())
+	ctx := context.Background()
+
+	_, errCreate := client.CreateSnapshot(ctx, SnapshotRequest{IncludeInactive: true, IdempotencyKey: "imp-secret-check"})
+	if errCreate == nil {
+		t.Fatal("expected error from 500 partner response")
+	}
+	_, errPage := client.GetPage(ctx, "snap-secret-sentinel-00000001", sentinelCursor)
+	if errPage == nil {
+		t.Fatal("expected error from 500 partner page response")
+	}
+	for name, err := range map[string]error{"create": errCreate, "page": errPage} {
+		msg := err.Error()
+		if strings.Contains(msg, sentinelToken) {
+			t.Errorf("%s error must not contain the partner token", name)
+		}
+		if strings.Contains(msg, sentinelCursor) {
+			t.Errorf("%s error must not contain the cursor", name)
+		}
+		if strings.Contains(strings.ToLower(msg), "authorization") || strings.Contains(strings.ToLower(msg), "bearer") {
+			t.Errorf("%s error must not describe credentials: %q", name, msg)
+		}
+	}
+	if strings.Contains(logs.String(), sentinelToken) || strings.Contains(logs.String(), sentinelCursor) {
+		t.Fatalf("captured slog output must not contain the token or cursor: %q", logs.String())
 	}
 }
