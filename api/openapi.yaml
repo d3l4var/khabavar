@@ -3791,7 +3791,8 @@ paths:
       description: >-
         مجوز catalog.product.edit. صفحهٔ بعدی را با همان cursor دریافت و اتمیک ثبت
         می‌کند. صفحهٔ نامعتبر قرنطینه می‌شود بدون جلو بردن cursor؛ انقضای snapshot
-        اجرا را FAILED می‌کند.
+        اجرا را FAILED می‌کند؛ دو continue هم‌زمان: فقط یکی commit می‌کند و دیگری
+        409 run_conflict می‌گیرد.
       security:
         - oauth2: [staff]
       parameters:

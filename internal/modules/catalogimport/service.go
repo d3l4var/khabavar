@@ -287,6 +287,7 @@ func (s *Service) applyPage(ctx context.Context, run *Run, page *PartnerPage, pa
 		Quarantines:      quarantines,
 		State:            state,
 		LastCursor:       page.NextCursor,
+		ExpectedPages:    run.PagesCommitted,
 		PagesCommitted:   pageNo,
 		ItemsImported:    len(valid),
 		ItemsQuarantined: len(quarantines),

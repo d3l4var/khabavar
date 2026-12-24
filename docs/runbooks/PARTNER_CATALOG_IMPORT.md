@@ -34,6 +34,10 @@
    می‌شود (idempotent).
 3. **وضعیت**: `GET /api/v1/admin/partner-catalog/imports/{snapshotId}` — شمارنده‌ها،
    وضعیت، `last_error_code`.
+   - اگر دو درخواست `continue` هم‌زمان روی یک اجرا برسند، فقط یکی صفحه را commit
+     می‌کند و دیگری `409 run_conflict` می‌گیرد (گارد خوش‌بینانه روی `pages_committed`)؛
+     پس از آن `GET` وضعیت را بخوانید و در صورت نیاز دوباره `continue` بزنید. شمارنده‌ها
+     هرگز دوبار افزایش نمی‌یابند.
 4. **پایان کار**: `COMPLETED` فقط وقتی همهٔ صفحات معتبرند و صفحهٔ پایانی
    `include_inactive=true` با `next_cursor=null` باشد. هر قرنطینه‌ای وضعیت را
    `QUARANTINED` می‌کند (هرگز completed ادعا نمی‌شود).
@@ -85,6 +89,7 @@
 | `502 partner_unavailable` | دسترسی شبکه/TLS یا خطای 5xx بارآور | تلاش مجدد با backoff؛ cursor دست‌نخورده است |
 | `409 snapshot_expired` | عمر ۲۴ساعتهٔ snapshot گذشته | `imports` جدید شروع کنید |
 | `409 run_completed` | اجرا تمام شده | کار جدیدی لازم نیست |
+| `409 run_conflict` | درخواست هم‌زمان دیگری صفحه را جلو برده | `GET` وضعیت و در صورت نیاز `continue` دوباره |
 | `409 proposal_not_mapped` | قلم staging نگاشت ندارد | ابتدا mapping را ثبت کنید |
 | `409 no_valid_cost` | variant هزینهٔ معتبر ندارد | ابتدا cost record را از مسیر pricing ثبت کنید |
 | `422 invalid_page` | صفحه ساختار قرارداد را نقض کرده | ردیف `invalid_page` را ببینید؛ با شریک هماهنگ کنید |

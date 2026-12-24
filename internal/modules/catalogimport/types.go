@@ -205,6 +205,10 @@ type PageCommit struct {
 	Quarantines      []QuarantineInput
 	State            string
 	LastCursor       *string
+	// ExpectedPages is the pages_committed value the caller observed; the commit
+	// only applies when the run still has it (optimistic guard against concurrent
+	// continues inflating counters or skipping a page).
+	ExpectedPages    int
 	PagesCommitted   int
 	ItemsImported    int
 	ItemsQuarantined int

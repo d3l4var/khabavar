@@ -49,6 +49,8 @@ func writeImportErr(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusConflict, "run_exists", "an import run for this snapshot already exists")
 	case errors.Is(err, ErrRunNotContinuable):
 		writeErr(w, http.StatusConflict, "run_not_continuable", "import run has no cursor to continue")
+	case errors.Is(err, ErrRunConflict):
+		writeErr(w, http.StatusConflict, "run_conflict", "import run was advanced by another request; reload its state and retry")
 	case errors.Is(err, ErrSnapshotExpired):
 		writeErr(w, http.StatusConflict, "snapshot_expired", "partner snapshot expired; start a new import")
 	case errors.Is(err, ErrProposalDecided):
