@@ -787,6 +787,17 @@ func TestPG_ImportAuditRowsPersist(t *testing.T) {
 	if counts[actionImportStarted] != 1 || counts[actionPageCommitted] != 2 {
 		t.Fatalf("expected 1 started + 2 page_committed audit rows, got %v", counts)
 	}
+	// KEY-SEC-001 §7.5: audit payloads must never contain the paging cursor or a credential.
+	var leaked int
+	if err := pool.QueryRow(ctx,
+		`SELECT COUNT(*) FROM audit_logs
+		  WHERE action LIKE 'partner.import.%'
+		    AND (coalesce(new_values::text,'') ILIKE '%cursor%' OR coalesce(new_values::text,'') ILIKE '%pcred_%' OR coalesce(old_values::text,'') ILIKE '%cursor%')`).Scan(&leaked); err != nil {
+		t.Fatalf("scan audit leak check: %v", err)
+	}
+	if leaked != 0 {
+		t.Fatalf("audit rows must not contain cursors or credentials, found %d", leaked)
+	}
 }
 
 // TestPG_ProposalReconcile covers proposal lifecycle across repeated snapshots
