@@ -18,6 +18,7 @@ import (
 
 	"github.com/khabavar/khabavar/internal/modules/audit"
 	"github.com/khabavar/khabavar/internal/modules/shared"
+	khlog "github.com/khabavar/khabavar/internal/platform/log"
 	"github.com/khabavar/khabavar/internal/platform/testpg"
 	"github.com/khabavar/khabavar/migrations"
 )
@@ -1190,5 +1191,31 @@ func TestPG_AuditGraphWithRealRecorder(t *testing.T) {
 		if counts[action] != n {
 			t.Errorf("audit count for %s = %d, want %d (all: %v)", action, counts[action], n, counts)
 		}
+	}
+}
+
+// TestPG_AuditRowsCarryTraceID: NFR-14 — with a trace id in the request context the
+// partner.import.* audit payloads carry trace_id (and nothing secret beyond it).
+func TestPG_AuditRowsCarryTraceID(t *testing.T) {
+	pool, _, svc := setupImport(t)
+	ctx := khlog.WithTrace(context.Background(), "trace-audit-12345678")
+	adminID := seedAdmin(t, pool)
+	svc.SetAuditor(audit.NewRecorder(pool))
+
+	run, err := svc.StartImport(ctx, adminID)
+	if err != nil {
+		t.Fatalf("StartImport: %v", err)
+	}
+	if _, err := svc.ContinueImport(ctx, run.SnapshotID, adminID); err != nil {
+		t.Fatalf("ContinueImport: %v", err)
+	}
+	var withTrace, total int
+	if err := pool.QueryRow(context.Background(),
+		`SELECT COUNT(*), COUNT(*) FILTER (WHERE new_values->>'trace_id' = 'trace-audit-12345678')
+		   FROM audit_logs WHERE action LIKE 'partner.import.%'`).Scan(&total, &withTrace); err != nil {
+		t.Fatalf("query audit_logs: %v", err)
+	}
+	if total != 3 || withTrace != 3 {
+		t.Fatalf("all 3 run audit rows must carry trace_id, got %d/%d", withTrace, total)
 	}
 }
