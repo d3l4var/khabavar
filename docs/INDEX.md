@@ -25,6 +25,7 @@
 | R-19 | Implementation Roadmap | پایه | KH-MGMT-001 | v1.0 | مجموعهٔ اسناد |
 | R-CI | CI Pipeline & Quality Gates | فاز | KH-CI-001 | v1.1 | [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) |
 | R-INDEX | Reading Path & Content Review | فاز | KH-INDEX-001 | v1.1 | مجموعهٔ اسناد |
+| R-ECO | هم‌راستایی با استانداردهای اکوسیستم Keyavar | الحاق | KH-ECO-001 | v0.1 | [`docs/ecosystem/KEYAVAR_ALIGNMENT.md`](ecosystem/KEYAVAR_ALIGNMENT.md) |
 
 ## ترتیب پیشنهادی برای پیاده‌ساز
 
