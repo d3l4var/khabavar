@@ -172,13 +172,8 @@ func (s *DBStore) CommitPage(ctx context.Context, snapshotID string, c PageCommi
 		// پیشنهاد قیمت فقط برای قلم active با قیمت priced؛ unpriced هرگز پیشنهاد
 		// منتشرشدنی نمی‌سازد (§5).
 		if it.ItemState == ItemStateActive && it.PriceStatus == PriceStatusPriced && it.PriceAmountRial != nil {
-			if _, err := tx.Exec(ctx,
-				`INSERT INTO catalog_price_proposals
-				   (source_item_id, snapshot_id, proposed_amount_rial, currency, valid_from, valid_until)
-				 VALUES ($1::uuid, $2, $3, 'IRR', $4, $5)
-				 ON CONFLICT DO NOTHING`,
-				itemID, snapshotID, *it.PriceAmountRial, it.PriceValidFrom, it.PriceValidUntil); err != nil {
-				return nil, fmt.Errorf("insert price proposal: %w", err)
+			if err := reconcilePriceProposal(ctx, tx, itemID, snapshotID, *it.PriceAmountRial, it.PriceValidFrom, it.PriceValidUntil); err != nil {
+				return nil, fmt.Errorf("reconcile price proposal: %w", err)
 			}
 		}
 	}
@@ -220,6 +215,48 @@ func (s *DBStore) CommitPage(ctx context.Context, snapshotID string, c PageCommi
 		return nil, fmt.Errorf("commit page: %w", err)
 	}
 	return run, nil
+}
+
+// reconcilePriceProposal keeps proposals aligned with the source across repeated
+// snapshots (FR-A-14 / §6 reconciliation):
+//   - an identical price already APPROVED or REJECTED is never re-proposed;
+//   - a PENDING proposal follows the source when amount/validity changes (before this,
+//     the partial unique index silently swallowed a new price while one was pending);
+//   - when the source returns to an already-decided price, a stale PENDING proposal at a
+//     different amount is dropped because it no longer reflects the source.
+func reconcilePriceProposal(ctx context.Context, tx pgx.Tx, itemID, snapshotID string, amount int64, validFrom, validUntil *time.Time) error {
+	var decidedSame int
+	if err := tx.QueryRow(ctx,
+		`SELECT COUNT(*) FROM catalog_price_proposals
+		  WHERE source_item_id = $1::uuid
+		    AND proposed_amount_rial = $2
+		    AND valid_from IS NOT DISTINCT FROM $3
+		    AND status IN ('APPROVED','REJECTED')`,
+		itemID, amount, validFrom).Scan(&decidedSame); err != nil {
+		return err
+	}
+	if decidedSame > 0 {
+		_, err := tx.Exec(ctx,
+			`DELETE FROM catalog_price_proposals
+			  WHERE source_item_id = $1::uuid AND status = 'PENDING'
+			    AND (proposed_amount_rial IS DISTINCT FROM $2 OR valid_from IS DISTINCT FROM $3)`,
+			itemID, amount, validFrom)
+		return err
+	}
+	_, err := tx.Exec(ctx,
+		`INSERT INTO catalog_price_proposals
+		   (source_item_id, snapshot_id, proposed_amount_rial, currency, valid_from, valid_until)
+		 VALUES ($1::uuid, $2, $3, 'IRR', $4, $5)
+		 ON CONFLICT (source_item_id) WHERE status = 'PENDING'
+		 DO UPDATE SET snapshot_id = EXCLUDED.snapshot_id,
+		               proposed_amount_rial = EXCLUDED.proposed_amount_rial,
+		               valid_from = EXCLUDED.valid_from,
+		               valid_until = EXCLUDED.valid_until
+		 WHERE catalog_price_proposals.proposed_amount_rial IS DISTINCT FROM EXCLUDED.proposed_amount_rial
+		    OR catalog_price_proposals.valid_from IS DISTINCT FROM EXCLUDED.valid_from
+		    OR catalog_price_proposals.valid_until IS DISTINCT FROM EXCLUDED.valid_until`,
+		itemID, snapshotID, amount, validFrom, validUntil)
+	return err
 }
 
 // AddPageQuarantine records a page-level quarantine without advancing the cursor, so
