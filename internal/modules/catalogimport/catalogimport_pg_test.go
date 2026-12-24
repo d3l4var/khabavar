@@ -788,3 +788,117 @@ func TestPG_ImportAuditRowsPersist(t *testing.T) {
 		t.Fatalf("expected 1 started + 2 page_committed audit rows, got %v", counts)
 	}
 }
+
+// TestPG_ProposalReconcile covers proposal lifecycle across repeated snapshots
+// (reconciliation): a price change while a proposal is PENDING must update the pending
+// proposal (not be silently dropped), an identical already-decided price must not be
+// re-proposed on every sync, and a new price after a decision must open a new proposal.
+func TestPG_ProposalReconcile(t *testing.T) {
+	pool, _, svc := setupImport(t)
+	ctx := context.Background()
+	adminID := seedAdmin(t, pool)
+	variantID := seedVariant(t, pool, "SKU-RECON-1")
+	svc.SetAuditor(&recordingAudit{})
+	svc.SetPriceRecorder(&fakePriceRecorder{pool: pool, hasCost: true})
+
+	runSnap := func(snapID string, amount int64) *Run {
+		t.Helper()
+		it := paidItem("p-recon")
+		it.Price.AmountRial = strPtr(fmt.Sprintf("%d", amount))
+		svc.source = &scriptedPartner{createPage: testPage(snapID, 10, []PartnerItem{it}, false, nil)}
+		run, err := svc.StartImport(ctx, adminID)
+		if err != nil {
+			t.Fatalf("StartImport %s: %v", snapID, err)
+		}
+		if run.State != StateCompleted {
+			t.Fatalf("run %s not completed: %+v", snapID, run)
+		}
+		return run
+	}
+	proposals := func() []Proposal {
+		t.Helper()
+		rows, _, err := svc.ListProposals(ctx, "", 1, 20)
+		if err != nil {
+			t.Fatalf("ListProposals: %v", err)
+		}
+		return rows
+	}
+	pending := func(rows []Proposal) []Proposal {
+		out := []Proposal{}
+		for _, p := range rows {
+			if p.Status == ProposalPending {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+
+	// s1: initial price → one pending proposal.
+	runSnap("snap-recon-00000000000000001", 100000)
+	rows := proposals()
+	if len(rows) != 1 || rows[0].Status != ProposalPending || rows[0].ProposedAmountRial != 100000 {
+		t.Fatalf("s1: expected 1 pending proposal at 100000, got %+v", rows)
+	}
+	items, _, err := svc.ListSourceItems(ctx, 1, 10)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("ListSourceItems: %v (%d)", err, len(items))
+	}
+	if _, err := svc.SetMapping(ctx, items[0].ID, variantID, adminID); err != nil {
+		t.Fatalf("SetMapping: %v", err)
+	}
+
+	// s2: price changes while PENDING → pending proposal follows the new price.
+	runSnap("snap-recon-00000000000000002", 105000)
+	rows = proposals()
+	pend := pending(rows)
+	if len(rows) != 1 || len(pend) != 1 || pend[0].ProposedAmountRial != 105000 || pend[0].SnapshotID != "snap-recon-00000000000000002" {
+		t.Fatalf("s2: pending proposal must follow the new price/snapshot, got %+v", rows)
+	}
+
+	// approve the pending proposal at 105000.
+	approved, err := svc.DecideProposal(ctx, pend[0].ID, DecisionApprove, "تأیید", adminID)
+	if err != nil || approved.Status != ProposalApproved {
+		t.Fatalf("approve: %v %+v", err, approved)
+	}
+
+	// s3: same price as the approved proposal → no new proposal.
+	runSnap("snap-recon-00000000000000003", 105000)
+	rows = proposals()
+	if len(rows) != 1 || len(pending(rows)) != 0 {
+		t.Fatalf("s3: identical approved price must not be re-proposed, got %+v", rows)
+	}
+
+	// s4: new price after approval → a new pending proposal opens.
+	runSnap("snap-recon-00000000000000004", 90000)
+	rows = proposals()
+	pend = pending(rows)
+	if len(rows) != 2 || len(pend) != 1 || pend[0].ProposedAmountRial != 90000 {
+		t.Fatalf("s4: expected approved 105000 + pending 90000, got %+v", rows)
+	}
+
+	// reject the 90000 proposal; a replay at the same price must not re-propose it.
+	rejected, err := svc.DecideProposal(ctx, pend[0].ID, DecisionReject, "رد", adminID)
+	if err != nil || rejected.Status != ProposalRejected {
+		t.Fatalf("reject: %v %+v", err, rejected)
+	}
+	runSnap("snap-recon-00000000000000005", 90000)
+	rows = proposals()
+	if len(rows) != 2 || len(pending(rows)) != 0 {
+		t.Fatalf("s5: rejected price must not be re-proposed, got %+v", rows)
+	}
+
+	// s6: source price reverts to an already-approved value → nothing re-proposed.
+	runSnap("snap-recon-00000000000000006", 105000)
+	rows = proposals()
+	if len(rows) != 2 || len(pending(rows)) != 0 {
+		t.Fatalf("s6: revert to approved price must not create a proposal, got %+v", rows)
+	}
+
+	// s7: another new price → opens a new pending proposal.
+	runSnap("snap-recon-00000000000000007", 120000)
+	rows = proposals()
+	pend = pending(rows)
+	if len(rows) != 3 || len(pend) != 1 || pend[0].ProposedAmountRial != 120000 {
+		t.Fatalf("s7: expected a new pending proposal at 120000, got %+v", rows)
+	}
+}

@@ -61,7 +61,13 @@
    variant ناموجود → `404 variant_not_found`.
 3. `GET /api/v1/admin/partner-catalog/proposals?status=PENDING` — پیشنهادها فقط برای
    اقلام `active` با قیمت `priced` ساخته می‌شوند؛ قلم `unpriced` هرگز پیشنهاد
-   منتشرشدنی ندارد.
+   منتشرشدنی ندارد. هم‌راست‌سازی پیشنهادها با snapshotهای بعدی:
+   - اگر قیمت منبع هنگام وجود یک پیشنهاد `PENDING` عوض شود، همان پیشنهاد به مبلغ/اعتبار
+     جدید و `snapshot_id` تازه به‌روزرسانی می‌شود (مبلغ قدیمی پنهان نمی‌شود).
+   - قیمتی که قبلاً `APPROVED` یا `REJECTED` شده و در snapshotهای بعدی بدون تغییر آمده
+     است، دوباره پیشنهاد نمی‌شود (هر اجرای همگام‌سازی پیشنهاد تکراری نمی‌سازد).
+   - اگر قیمت منبع به مقدار تصمیم‌گرفته‌شدهٔ قبلی برگردد، پیشنهاد `PENDING` قدیمی با
+     مبلغ متفاوت حذف می‌شود چون دیگر بازتاب منبع نیست.
 4. `POST /api/v1/admin/partner-catalog/proposals/{id}/decision` (مجوز
    `pricing.price.approve`) با `{"decision":"approve|reject","note":"..."}`:
    - **approve** فقط وقتی قلم نگاشت دارد؛ از مرز ماژول pricing یک `price record` در
