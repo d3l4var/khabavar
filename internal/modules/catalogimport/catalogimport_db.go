@@ -175,6 +175,12 @@ func (s *DBStore) CommitPage(ctx context.Context, snapshotID string, c PageCommi
 			if err := reconcilePriceProposal(ctx, tx, itemID, snapshotID, *it.PriceAmountRial, it.PriceValidFrom, it.PriceValidUntil); err != nil {
 				return nil, fmt.Errorf("reconcile price proposal: %w", err)
 			}
+		} else {
+			// FR-A-06: an item that is no longer priced (unpriced or tombstone) must not
+			// leave a PENDING proposal behind that could be approved against stale data.
+			if err := dropStalePendingProposal(ctx, tx, itemID); err != nil {
+				return nil, fmt.Errorf("drop stale price proposal: %w", err)
+			}
 		}
 	}
 
@@ -221,6 +227,17 @@ func (s *DBStore) CommitPage(ctx context.Context, snapshotID string, c PageCommi
 		return nil, fmt.Errorf("commit page: %w", err)
 	}
 	return run, nil
+}
+
+// dropStalePendingProposal removes the single PENDING proposal of an item whose
+// source entry is no longer priced (unpriced active item or explicit tombstone).
+// Decided proposals (APPROVED/REJECTED) and price records are never touched; if the
+// source is priced again later, reconcilePriceProposal opens a fresh proposal.
+func dropStalePendingProposal(ctx context.Context, tx pgx.Tx, itemID string) error {
+	_, err := tx.Exec(ctx,
+		`DELETE FROM catalog_price_proposals WHERE source_item_id = $1::uuid AND status = 'PENDING'`,
+		itemID)
+	return err
 }
 
 // reconcilePriceProposal keeps proposals aligned with the source across repeated

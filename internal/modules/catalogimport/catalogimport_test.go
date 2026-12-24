@@ -3,6 +3,7 @@ package catalogimport
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -451,5 +452,45 @@ func TestWriteImportErrRateLimited(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), `"trace_id":"trace-err-12345678"`) {
 		t.Fatalf("error body must carry the request trace id, got %s", rec.Body.String())
+	}
+}
+
+// TestPartnerPageIgnoresUnknownFields covers NFR-13: additive unknown fields are
+// ignored by the consumer decoder (contract compatibility), while validation still
+// applies to the known fields.
+func TestPartnerPageIgnoresUnknownFields(t *testing.T) {
+	page := validPage()
+	page.PageSize = 10
+	page.Items = []PartnerItem{validPricedItem()}
+	raw, err := json.Marshal(page)
+	if err != nil {
+		t.Fatalf("marshal page: %v", err)
+	}
+	var generic map[string]any
+	if err := json.Unmarshal(raw, &generic); err != nil {
+		t.Fatalf("unmarshal map: %v", err)
+	}
+	generic["future_top_level"] = map[string]any{"nested": true}
+	items := generic["items"].([]any)
+	items[0].(map[string]any)["future_item_field"] = "ignored"
+	generic["items"] = items
+	futureRaw, err := json.Marshal(generic)
+	if err != nil {
+		t.Fatalf("marshal extended page: %v", err)
+	}
+	var decoded PartnerPage
+	if err := json.Unmarshal(futureRaw, &decoded); err != nil {
+		t.Fatalf("consumer decoder must ignore unknown fields: %v", err)
+	}
+	if err := validatePageHeader(&decoded, "", "", 0); err != nil {
+		t.Fatalf("page with unknown fields must remain valid: %v", err)
+	}
+	if _, reason, detail := validateItem(decoded.Items[0]); reason != "" {
+		t.Fatalf("item with unknown field must remain valid: %s (%s)", reason, detail)
+	}
+	// unknown enum values are still quarantined, not ignored
+	decoded.Items[0].ItemState = "future_state"
+	if _, reason, _ := validateItem(decoded.Items[0]); reason != ReasonUnknownEnum {
+		t.Fatalf("unknown enum must be quarantined, got %q", reason)
 	}
 }
